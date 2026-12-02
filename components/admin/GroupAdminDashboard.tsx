@@ -36,6 +36,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
+import { InterestsPicker } from "@/components/shared/InterestsPicker";
+import { normalizeInterests } from "@/lib/group-interests";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { db } from "@/lib/firebase";
@@ -156,6 +158,8 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
   const [groupDescription, setGroupDescription] = useState("");
   const [groupPrivate, setGroupPrivate] = useState(false);
   const [allowMemberCalls, setAllowMemberCalls] = useState(true);
+  const [requiresApproval, setRequiresApproval] = useState(false);
+  const [groupInterests, setGroupInterests] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [groupId, setGroupId] = useState<string | null>(null);
@@ -343,6 +347,8 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         setGroupDescription(toStringOrFallback(groupData.description, ""));
         setGroupPrivate(Boolean(groupData.isPrivate));
         setAllowMemberCalls(Boolean(groupData.allowMemberCalls ?? true));
+        setRequiresApproval(groupData.requiresApproval === true);
+        setGroupInterests(normalizeInterests(groupData.interests));
 
         const scheduleSettings =
           groupData.scheduleSettings && typeof groupData.scheduleSettings === "object"
@@ -545,6 +551,8 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         description: groupDescription,
         isPrivate: groupPrivate,
         allowMemberCalls,
+        requiresApproval: !groupPrivate && requiresApproval,
+        interests: normalizeInterests(groupInterests),
       });
       toast.success("Group settings saved");
     } catch (error) {
@@ -1038,9 +1046,22 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
             <div className="flex items-start justify-between gap-4 pt-2 border-t border-border">
               <div>
                 <p className="text-sm font-medium text-foreground">Private group</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Members need owner approval before joining.</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Hidden from Browse groups; people join by invite or QR.</p>
               </div>
-              <Switch checked={groupPrivate} onCheckedChange={setGroupPrivate} />
+              <Switch checked={groupPrivate} onCheckedChange={setGroupPrivate} aria-label="Private group" />
+            </div>
+            {!groupPrivate && (
+              <div className="flex items-start justify-between gap-4 pt-2 border-t border-border">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Members need approval</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Joining from Browse groups sends a request you approve.</p>
+                </div>
+                <Switch checked={requiresApproval} onCheckedChange={setRequiresApproval} aria-label="Members need approval" />
+              </div>
+            )}
+            <div className="pt-2 border-t border-border">
+              <Label className="text-sm font-medium mb-1.5 block">Interests</Label>
+              <InterestsPicker value={groupInterests} onChange={setGroupInterests} />
             </div>
             <div className="flex items-start justify-between gap-4 pt-2 border-t border-border">
               <div>

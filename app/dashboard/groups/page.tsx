@@ -11,6 +11,8 @@ import { Users, Crown, Plus, X, Loader2, Briefcase, Dumbbell, Users2, Graduation
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { InterestsPicker } from "@/components/shared/InterestsPicker";
 
 interface GroupSummary {
   id: string;
@@ -32,6 +34,8 @@ export default function GroupsPage() {
   const [newDesc, setNewDesc] = useState("");
   const [newIsPrivate, setNewIsPrivate] = useState(true);
   const [newType, setNewType] = useState("general");
+  const [newInterests, setNewInterests] = useState<string[]>([]);
+  const [newApproval, setNewApproval] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const fetchGroups = useCallback(async (currentUser: { uid: string; getIdToken: () => Promise<string> }) => {
@@ -75,6 +79,8 @@ export default function GroupsPage() {
           description: newDesc.trim(),
           isPrivate: newIsPrivate,
           type: newType,
+          interests: newInterests,
+          requiresApproval: !newIsPrivate && newApproval,
         }),
       });
       const data = await res.json();
@@ -85,6 +91,8 @@ export default function GroupsPage() {
       setNewDesc("");
       setNewIsPrivate(true);
       setNewType("general");
+      setNewInterests([]);
+      setNewApproval(false);
       router.push(`/dashboard/groups/${data.groupId}`);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to create group.");
@@ -185,7 +193,9 @@ export default function GroupsPage() {
                   <div>
                     <p className="text-sm font-medium text-foreground">Private group</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      New members must be approved by the owner.
+                      {newIsPrivate
+                        ? "Hidden from Browse groups; people join by invite or QR."
+                        : "Listed on Browse groups for anyone to find."}
                     </p>
                   </div>
                   <button
@@ -199,6 +209,19 @@ export default function GroupsPage() {
                   >
                     {newIsPrivate ? "Private" : "Public"}
                   </button>
+                </div>
+                {!newIsPrivate && (
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">Members need approval</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">Joining sends you a request instead of joining at once.</p>
+                    </div>
+                    <Switch checked={newApproval} onCheckedChange={setNewApproval} aria-label="Members need approval" />
+                  </div>
+                )}
+                <div>
+                  <Label className="text-sm font-medium mb-1.5 block">Interests <span className="text-muted-foreground font-normal">(optional; helps people find it)</span></Label>
+                  <InterestsPicker value={newInterests} onChange={setNewInterests} />
                 </div>
                 <div className="flex gap-2 pt-1">
                   <Button
