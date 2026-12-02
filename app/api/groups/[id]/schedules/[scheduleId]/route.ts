@@ -170,6 +170,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     participantIds?: string[];
     note?: string;
     durationMinutes?: number;
+    showUser?: boolean;
   };
   try {
     body = await req.json();
@@ -204,6 +205,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   if (typeof body.durationMinutes === "number" && body.durationMinutes > 0) {
     update.durationMinutes = body.durationMinutes;
+  }
+  // The edit form sends "show user"; it used to be dropped here, so switching it
+  // off on an existing booking never reached the phones or the ring.
+  if (typeof body.showUser === "boolean") {
+    update.showUser = body.showUser;
   }
 
   await schedRef.update(update);

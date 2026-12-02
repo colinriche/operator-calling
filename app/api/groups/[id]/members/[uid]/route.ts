@@ -60,6 +60,8 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   await db.collection("groups").doc(id).update({
     memberIds: FieldValue.arrayRemove(uid),
     [`members.${uid}`]: FieldValue.delete(),
+    // A role must not survive removal: rejoining later would restore it.
+    [`roles.${uid}`]: FieldValue.delete(),
     updatedAt: FieldValue.serverTimestamp(),
   });
 
