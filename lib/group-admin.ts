@@ -1,7 +1,9 @@
 // Who manages a group, and who is in it, for the Group Admin pages.
 //
 // The group document is the one truth the app and the website share: `createdBy`,
-// `memberIds` and the `members` map ({ uid: { name, username, joinedAt, role? } }).
+// `memberIds` and the `members` map ({ uid: { name, username, joinedAt } }). Roles
+// live in a separate `roles` map ({ uid: "admin" | "moderator" }) because the rules
+// let only a group's managers write it; members may add people to `members`.
 // The app writes only those; it never writes `memberships/{id}` (and the rules
 // refuse client writes to it), so a group made or changed in the app has no
 // memberships records. `memberships` is read only as an extra source of a role
@@ -35,12 +37,12 @@ function normalRole(value: unknown): GroupRole | null {
 }
 
 /**
- * A member's role: the creator is always admin; otherwise the members map, then
- * a memberships record, then member.
+ * A member's role: the creator is always admin; otherwise the roles map, then a
+ * memberships record, then member.
  */
 export function roleOf(uid: string, group: Record<string, unknown>, membership?: MembershipInfo): GroupRole {
   if (group.createdBy === uid) return "admin";
-  return normalRole(asRecord(asRecord(group.members)[uid]).role) ?? normalRole(membership?.role) ?? "member";
+  return normalRole(asRecord(group.roles)[uid]) ?? normalRole(membership?.role) ?? "member";
 }
 
 /** Admins and moderators manage a group; banned memberships never do. */

@@ -77,7 +77,7 @@ describe("notifications, groups and stats", () => {
   it("groups from memberIds, with the role from the group document", () => {
     const g = groupsFrom("me", [
       { id: "g1", data: { name: "Family", createdBy: "me", memberIds: ["me", "bo"] } },
-      { id: "g2", data: { name: "Book club", createdBy: "x", memberIds: ["x", "me"], members: { me: { role: "moderator" } } } },
+      { id: "g2", data: { name: "Book club", createdBy: "x", memberIds: ["x", "me"], roles: { me: "moderator" } } },
     ]);
     expect(g.map((x) => [x.name, x.role, x.members])).toEqual([["Book club", "Moderator", 2], ["Family", "Admin", 2]]);
   });

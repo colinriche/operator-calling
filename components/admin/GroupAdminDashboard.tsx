@@ -491,11 +491,14 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
     }
   }
 
-  // Roles and removal live on the group document, where the app reads them.
+  // Roles (the `roles` map) and removal (memberIds / members) live on the group document.
   async function updateMemberRole(memberId: string, role: string, name: string) {
     if (!groupId) return;
     try {
-      await updateDoc(doc(db, "groups", groupId), { [`members.${memberId}.role`]: role });
+      // Only managers may write `roles` (rules); "member" is the absence of a role.
+      await updateDoc(doc(db, "groups", groupId), {
+        [`roles.${memberId}`]: role === "member" ? deleteField() : role,
+      });
       setMembers((prev) => prev.map((m) => (m.memberId === memberId ? { ...m, role } : m)));
       toast.success(`Role updated for ${name}`);
     } catch (error) {
@@ -509,6 +512,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
       await updateDoc(doc(db, "groups", groupId), {
         memberIds: arrayRemove(memberId),
         [`members.${memberId}`]: deleteField(),
+        [`roles.${memberId}`]: deleteField(),
       });
       setMembers((prev) => prev.filter((member) => member.memberId !== memberId));
       toast.success(`${name} removed`);
