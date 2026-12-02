@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { auth } from "@/lib/firebase";
 import { Plus, X, CheckCircle, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -39,9 +40,11 @@ export function GroupAdminRequestForm() {
     if (!EMAIL_RE.test(email.trim())) return;
     setStatus("submitting");
     try {
+      // Signed in: send who you are, so approving it makes you the group's creator.
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
       const res = await fetch("/api/group-admin-requests", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
           requesterName: name.trim(),
           requesterEmail: email.trim().toLowerCase(),

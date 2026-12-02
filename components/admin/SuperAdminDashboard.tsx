@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Users, BarChart3, Shield, Settings, Search, AlertTriangle, CheckCircle2, Phone, Globe, Archive, Trash2, Megaphone } from "lucide-react";
+import { Users, BarChart3, Shield, Settings, Search, AlertTriangle, CheckCircle2, Phone, Globe, Archive, Trash2,
+  UsersRound, Megaphone } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import { useAdminRole } from "@/hooks/useAdminRole";
 import { seedDashboardStarterData } from "@/lib/dashboardSeed";
 import { OutreachSourcesPanel } from "@/components/admin/OutreachSourcesPanel";
 import { ReportsQueue } from "@/components/admin/ReportsQueue";
+import { GroupRequestsPanel } from "@/components/admin/GroupRequestsPanel";
 import { DeletionRequestsPanel } from "@/components/admin/DeletionRequestsPanel";
 import { ACCOUNT_LABEL, ACCOUNT_TONE } from "@/components/admin/moderationFormat";
 import type { AccountStatus, QueueCounts } from "@/lib/moderation-model";
@@ -428,6 +430,7 @@ export function SuperAdminDashboard() {
           <TabsTrigger value="analytics" className="gap-1.5 text-xs"><BarChart3 className="w-3.5 h-3.5" />Analytics</TabsTrigger>
           <TabsTrigger value="outreach" className="gap-1.5 text-xs"><Megaphone className="w-3.5 h-3.5" />Outreach</TabsTrigger>
           <TabsTrigger value="archive" className="gap-1.5 text-xs"><Archive className="w-3.5 h-3.5" />Archive</TabsTrigger>
+          <TabsTrigger value="group-requests" className="gap-1.5 text-xs"><UsersRound className="w-3.5 h-3.5" />Group requests</TabsTrigger>
           <TabsTrigger value="deletions" className="gap-1.5 text-xs"><Trash2 className="w-3.5 h-3.5" />Deletions</TabsTrigger>
           <TabsTrigger value="system" className="gap-1.5 text-xs"><Settings className="w-3.5 h-3.5" />System</TabsTrigger>
         </TabsList>
@@ -602,6 +605,10 @@ export function SuperAdminDashboard() {
         </TabsContent>
 
         {/* Deletion requests - filed in the app or on the website; an admin reviews them here */}
+        <TabsContent value="group-requests" className="space-y-4">
+          <GroupRequestsPanel />
+        </TabsContent>
+
         <TabsContent value="deletions" className="space-y-4">
           <DeletionRequestsPanel />
         </TabsContent>

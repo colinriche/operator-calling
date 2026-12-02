@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
-import { getAdminServices } from "@/lib/firebase-admin";
+import { getAdminServices, verifyAuth } from "@/lib/firebase-admin";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -33,8 +33,12 @@ export async function POST(req: NextRequest) {
     ? (memberEmails as unknown[]).filter((e): e is string => typeof e === "string" && EMAIL_RE.test(e))
     : [];
 
+  // Signed in: the request is theirs (approval makes them the group's creator).
+  const requesterUid = await verifyAuth(req.headers.get("authorization") ?? "").catch(() => null);
+
   const { db } = getAdminServices();
   await db.collection("group_admin_requests").add({
+    ...(requesterUid ? { requesterUid } : {}),
     requesterName: requesterName.trim(),
     requesterEmail: requesterEmail.trim().toLowerCase(),
     groupName: groupName.trim(),
