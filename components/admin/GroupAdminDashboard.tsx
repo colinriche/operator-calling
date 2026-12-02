@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Timestamp,
   addDoc,
+  arrayRemove,
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -39,11 +41,20 @@ import { toast } from "sonner";
 import { db } from "@/lib/firebase";
 import { GroupCallsToggle } from "@/components/admin/GroupCallsToggle";
 import { useAuth } from "@/hooks/useAuth";
+import { useAdminRole } from "@/hooks/useAdminRole";
+import { useRouter } from "next/navigation";
+import {
+  canChangeMember,
+  membersOf,
+  pickManagedGroup,
+  type MembershipInfo,
+} from "@/lib/group-admin";
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 
 interface MemberRow {
-  membershipId: string;
+  /** The member's uid (the group's memberIds / members map are the truth). */
+  memberId: string;
   name: string;
   email: string;
   role: string;
@@ -114,11 +125,6 @@ function percent(numerator: number, denominator: number): string {
   return `${Math.round((numerator / denominator) * 100)}%`;
 }
 
-function asStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
-}
-
 function formatDate(date: Date | null): string {
   if (!date) return "unknown";
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -153,6 +159,15 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
 
   const [loading, setLoading] = useState(true);
   const [groupId, setGroupId] = useState<string | null>(null);
+  const [noGroup, setNoGroup] = useState(false);
+  const { isAdmin, loading: adminLoading } = useAdminRole();
+  const router = useRouter();
+
+  // Only people who manage a group (its creator, admins, moderators) or platform
+  // admins belong here; anyone else goes back to their dashboard.
+  useEffect(() => {
+    if (noGroup && !adminLoading && !isAdmin) router.replace("/dashboard");
+  }, [noGroup, adminLoading, isAdmin, router]);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [pendingInvites, setPendingInvites] = useState<PendingInviteRow[]>([]);
   const [callsThisMonth, setCallsThisMonth] = useState(0);
@@ -198,90 +213,76 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
 
       setLoading(true);
       try {
-        const myMembershipsSnap = await getDocs(
-          query(collection(db, "memberships"), where("userId", "==", user.uid))
+        // Groups this person is in (the app and the website both keep memberIds),
+        // plus any memberships records, which only add a role for older website groups.
+        const groupsSnap = await getDocs(
+          query(collection(db, "groups"), where("memberIds", "array-contains", user.uid))
         );
-        const adminMembership = myMembershipsSnap.docs.find((docSnap) => {
-          const data = docSnap.data() as Record<string, unknown>;
-          const role = typeof data.role === "string" ? data.role : "member";
-          const status = typeof data.status === "string" ? data.status : "active";
-          return (role === "admin" || role === "moderator") && status !== "banned";
+        const groups = groupsSnap.docs.map((docSnap) => ({
+          id: docSnap.id,
+          data: docSnap.data() as Record<string, unknown>,
+        }));
+        const toMembership = (data: Record<string, unknown>): MembershipInfo => ({
+          groupId: toStringOrFallback(data.groupId, ""),
+          userId: toStringOrFallback(data.userId, ""),
+          role: typeof data.role === "string" ? data.role : undefined,
+          status: typeof data.status === "string" ? data.status : undefined,
         });
+        let myMemberships: MembershipInfo[] = [];
+        try {
+          const snap = await getDocs(query(collection(db, "memberships"), where("userId", "==", user.uid)));
+          myMemberships = snap.docs.map((d) => toMembership(d.data() as Record<string, unknown>));
+        } catch {
+          // Optional: roles come from the group's members map first.
+        }
 
-        if (!adminMembership) {
+        const picked = pickManagedGroup(user.uid, groups, myMemberships);
+        if (!picked) {
           if (!cancelled) {
             setLoading(false);
             setGroupId(null);
+            setNoGroup(true);
             setMembers([]);
             setPendingInvites([]);
           }
           return;
         }
 
-        const adminMembershipData = adminMembership.data() as Record<string, unknown>;
-        const selectedGroupId = adminMembershipData.groupId as string;
-        const adminRole = toStringOrFallback(adminMembershipData.role, "admin");
-
-        const groupSnap = await getDoc(doc(db, "groups", selectedGroupId));
-        const groupData = groupSnap.exists() ? (groupSnap.data() as Record<string, unknown>) : {};
+        const selectedGroupId = picked.groupId;
+        const groupData = groups.find((g) => g.id === selectedGroupId)?.data ?? {};
 
         const blockedCollections: string[] = [];
 
-        let groupMembersDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+        let groupMemberships: MembershipInfo[] = [];
         try {
-          const groupMembersSnap = await getDocs(
-            query(collection(db, "memberships"), where("groupId", "==", selectedGroupId))
-          );
-          groupMembersDocs = groupMembersSnap.docs.map((docSnap) => ({
-            id: docSnap.id,
-            data: docSnap.data() as Record<string, unknown>,
-          }));
+          const snap = await getDocs(query(collection(db, "memberships"), where("groupId", "==", selectedGroupId)));
+          groupMemberships = snap.docs.map((d) => toMembership(d.data() as Record<string, unknown>));
         } catch {
-          blockedCollections.push("memberships");
-          const memberIdsFallback = asStringArray(groupData.memberIds);
-          groupMembersDocs = memberIdsFallback.map((memberId) => ({
-            id: `readonly-${memberId}`,
-            data: {
-              userId: memberId,
-              role: memberId === user.uid ? adminRole : "member",
-              status: "active",
-              joinedAt: null,
-              _readonly: true,
-            },
-          }));
+          // Optional, as above.
         }
+        const groupMembers = membersOf(groupData, groupMemberships);
 
-        const memberIds = groupMembersDocs
-          .map((member) => {
-            const id = member.data.userId;
-            return typeof id === "string" ? id : null;
-          })
-          .filter((id): id is string => Boolean(id));
-
-        const uniqueMemberIds = [...new Set(memberIds)];
-        const userDocs = await Promise.all(uniqueMemberIds.map((id) => getDoc(doc(db, "user", id))));
+        const userDocs = await Promise.all(groupMembers.map((m) => getDoc(doc(db, "user", m.uid))));
         const userMap = new Map<string, { name: string; email: string }>();
         for (const profileSnap of userDocs) {
           if (!profileSnap.exists()) continue;
           const data = profileSnap.data() as Record<string, unknown>;
           userMap.set(profileSnap.id, {
-            name: toStringOrFallback(data.displayName, "Unknown user"),
-            email: toStringOrFallback(data.email, `${profileSnap.id}@unknown`),
+            name: toStringOrFallback(data.displayName, toStringOrFallback(data.name, "")),
+            email: toStringOrFallback(data.email, ""),
           });
         }
 
-        const rows: MemberRow[] = groupMembersDocs.map((memberDoc) => {
-          const data = memberDoc.data;
-          const memberId = toStringOrFallback(data.userId, memberDoc.id);
-          const profile = userMap.get(memberId);
+        const rows: MemberRow[] = groupMembers.map((m) => {
+          const profile = userMap.get(m.uid);
           return {
-            membershipId: memberDoc.id,
-            name: profile?.name ?? "Unknown user",
-            email: profile?.email ?? `${memberId}@unknown`,
-            role: toStringOrFallback(data.role, "member"),
-            status: toStringOrFallback(data.status, "active"),
-            joinedAt: toDate(data.joinedAt),
-            canManage: data._readonly === true ? memberId === user.uid : true,
+            memberId: m.uid,
+            name: profile?.name || m.name || "Unknown user",
+            email: profile?.email ?? "",
+            role: m.role,
+            status: "active",
+            joinedAt: toDate(m.joinedAt),
+            canManage: canChangeMember(picked.role, user.uid, m),
           };
         });
 
@@ -337,6 +338,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         if (cancelled) return;
 
         setGroupId(selectedGroupId);
+        setNoGroup(false);
         setGroupName(toStringOrFallback(groupData.name, "Your group"));
         setGroupDescription(toStringOrFallback(groupData.description, ""));
         setGroupPrivate(Boolean(groupData.isPrivate));
@@ -398,8 +400,14 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
   const loadScheduledCalls = useCallback(async () => {
     setLoadingCalls(true);
     try {
+      // Rules let platform admins read every scheduled call; anyone else only
+      // calls they booked (or are in), so ask for exactly those.
+      if (!user || adminLoading) return;
+      const scheduled = where("status", "==", "scheduled");
       const snap = await getDocs(
-        query(collection(db, "scheduledGroupCalls"), where("status", "==", "scheduled"))
+        isAdmin
+          ? query(collection(db, "scheduledGroupCalls"), scheduled)
+          : query(collection(db, "scheduledGroupCalls"), scheduled, where("creatorId", "==", user.uid))
       );
       const calls: ScheduledCallRecord[] = snap.docs
         .map((docSnap) => {
@@ -421,7 +429,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
     } finally {
       setLoadingCalls(false);
     }
-  }, []);
+  }, [user, isAdmin, adminLoading]);
 
   const loadUsers = useCallback(async () => {
     setLoadingUsers(true);
@@ -483,24 +491,26 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
     }
   }
 
-  async function updateMemberRole(membershipId: string, role: string, name: string) {
+  // Roles and removal live on the group document, where the app reads them.
+  async function updateMemberRole(memberId: string, role: string, name: string) {
+    if (!groupId) return;
     try {
-      await updateDoc(doc(db, "memberships", membershipId), { role });
-      setMembers((prev) => prev.map((m) => (m.membershipId === membershipId ? { ...m, role } : m)));
+      await updateDoc(doc(db, "groups", groupId), { [`members.${memberId}.role`]: role });
+      setMembers((prev) => prev.map((m) => (m.memberId === memberId ? { ...m, role } : m)));
       toast.success(`Role updated for ${name}`);
     } catch (error) {
       toast.error(`Failed to update role: ${error instanceof Error ? error.message : "Unknown error"}`);
     }
   }
 
-  async function banMember(membershipId: string, name: string) {
+  async function removeMember(memberId: string, name: string) {
+    if (!groupId) return;
     try {
-      await updateDoc(doc(db, "memberships", membershipId), { status: "banned" });
-      setMembers((prev) =>
-        prev.map((member) =>
-          member.membershipId === membershipId ? { ...member, status: "banned" } : member
-        )
-      );
+      await updateDoc(doc(db, "groups", groupId), {
+        memberIds: arrayRemove(memberId),
+        [`members.${memberId}`]: deleteField(),
+      });
+      setMembers((prev) => prev.filter((member) => member.memberId !== memberId));
       toast.success(`${name} removed`);
     } catch (error) {
       toast.error(`Failed to remove member: ${error instanceof Error ? error.message : "Unknown error"}`);
@@ -619,6 +629,20 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
 
   // ── Render ────────────────────────────────────────────────────────────────
 
+  if (noGroup) {
+    // Non-admins are being sent to /dashboard (effect above); admins see why it is empty.
+    return (
+      <div className="max-w-5xl mx-auto">
+        <h1 className="font-heading font-bold text-3xl text-foreground mb-1">Group Admin</h1>
+        <p className="text-muted-foreground">
+          {adminLoading || !isAdmin
+            ? "Taking you to your dashboard..."
+            : "You don't manage any groups. Group Admin shows a group you created, or one where you are an admin or moderator."}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-5xl mx-auto">
       <div className="mb-8">
@@ -696,14 +720,14 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
             </div>
             <div className="divide-y divide-border/60">
               {members.map((m) => (
-                <div key={m.email} className="p-4 flex items-center gap-4">
+                <div key={m.memberId} className="p-4 flex items-center gap-4">
                   <div className="w-9 h-9 rounded-full gradient-gold flex items-center justify-center text-primary-foreground font-heading font-bold text-xs shrink-0">
                     {m.name[0]}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-foreground">{m.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {m.email} · Joined {formatDate(m.joinedAt)}
+                      {[m.email, `Joined ${formatDate(m.joinedAt)}`].filter(Boolean).join(" · ")}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -717,7 +741,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
                       value={m.role}
                       className="text-xs border border-border rounded-lg px-2 py-1 bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                       disabled={!m.canManage}
-                      onChange={(event) => { void updateMemberRole(m.membershipId, event.target.value, m.name); }}
+                      onChange={(event) => { void updateMemberRole(m.memberId, event.target.value, m.name); }}
                     >
                       <option value="member">Member</option>
                       <option value="moderator">Moderator</option>
@@ -726,7 +750,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
                     <button
                       className="text-xs text-destructive hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
                       disabled={!m.canManage}
-                      onClick={() => { void banMember(m.membershipId, m.name); }}
+                      onClick={() => { void removeMember(m.memberId, m.name); }}
                     >
                       Remove
                     </button>
