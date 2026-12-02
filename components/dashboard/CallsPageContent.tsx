@@ -26,7 +26,7 @@ export function CallsPageContent() {
   }, [searchParams]);
   const typeFilter = useMemo(() => {
     const value = searchParams.get("type") ?? "all";
-    return ["all", "scheduled", "callback", "group"].includes(value) ? value : "all";
+    return ["all", "call", "callback", "group"].includes(value) ? value : "all";
   }, [searchParams]);
   const queryText = (searchParams.get("q") ?? "").slice(0, 80);
 
@@ -34,7 +34,7 @@ export function CallsPageContent() {
     return allCalls.filter((call) => {
       const matchesStatus = statusFilter === "all" || call.status === statusFilter;
       const normalizedType =
-        call.type === "Scheduled" ? "scheduled" : call.type === "Callback request" ? "callback" : "group";
+        call.type === "Call" ? "call" : call.type === "Callback request" ? "callback" : "group";
       const matchesType = typeFilter === "all" || normalizedType === typeFilter;
       const matchesQuery =
         queryText.length === 0 ||
@@ -94,7 +94,7 @@ export function CallsPageContent() {
           className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
         >
           <option value="all">All types</option>
-          <option value="scheduled">Scheduled</option>
+          <option value="call">Calls</option>
           <option value="callback">Callback</option>
           <option value="group">Group</option>
         </select>

@@ -541,13 +541,8 @@ export function ProfileEditor() {
               <p className="text-xs text-muted-foreground mt-2">The Operator will only attempt calls within this window.</p>
             </div>
 
-            <div className="flex items-start justify-between gap-4 pt-2 border-t border-border">
-              <div>
-                <p className="text-sm font-medium text-foreground">Allow matched calls with strangers</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Opt into privacy-first calls with people outside your network, matched by interest.</p>
-              </div>
-              <Switch checked={allowUnknown} onCheckedChange={setAllowUnknown} />
-            </div>
+            {/* "Allow matched calls with strangers" (callPreferences.allowUnknownCalls) is
+                hidden until the app and its pairing honour it; saving keeps the stored value. */}
 
             <div className="pt-2 border-t border-border space-y-3">
               <div>
@@ -596,7 +591,8 @@ export function ProfileEditor() {
           <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
             {[
               { label: "Show online status", desc: "Let contacts see when you're available.", checked: showOnline, onCheckedChange: setShowOnline },
-              { label: "Allow group discovery", desc: "Let people find and invite you to groups.", checked: allowDiscovery, onCheckedChange: setAllowDiscovery },
+              // "Allow group discovery" (privacy.allowGroupDiscovery) is hidden until the app
+              // and the public group browser honour it; saving keeps the stored value.
             ].map((item) => (
               <div key={item.label} className="flex items-start justify-between gap-4">
                 <div>
