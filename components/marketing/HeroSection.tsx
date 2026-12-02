@@ -48,7 +48,7 @@ export function HeroSection() {
               transition={{ duration: 0.6, delay: 0.2 }}
             >
               A 5-minute call beats a hundred messages. The Operator only connects
-              you when both of you answer - so there's no missed timing, no pressure,
+              you when both of you answer - so there&apos;s no missed timing, no pressure,
               just real conversation.
             </motion.p>
 

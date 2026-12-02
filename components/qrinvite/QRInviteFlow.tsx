@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { onAuthStateChanged, getIdToken } from "firebase/auth";
 import { toast } from "sonner";
@@ -74,14 +75,14 @@ function Shell({ children }: { children: React.ReactNode }) {
             {/* Backdrop to close on outside click */}
             <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
             <div className="absolute top-11 left-0 z-20 w-56 bg-card border border-border/60 rounded-xl shadow-xl overflow-hidden">
-              <a
+              <Link
                 href="/"
                 className="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-muted transition-colors"
                 onClick={() => setMenuOpen(false)}
               >
                 <Home className="w-4 h-4 text-muted-foreground shrink-0" />
                 Homepage
-              </a>
+              </Link>
               <button
                 className="w-full flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-muted transition-colors"
                 onClick={() => { setMenuOpen(false); setHelpOpen(true); }}
@@ -279,7 +280,7 @@ function ResumedScreen() {
       <IconBadge variant="gold">
         <CheckCircle2 className="w-8 h-8" />
       </IconBadge>
-      <h1 className="font-heading font-bold text-2xl text-foreground mb-2">You're all set!</h1>
+      <h1 className="font-heading font-bold text-2xl text-foreground mb-2">You&apos;re all set!</h1>
       <p className="text-muted-foreground text-sm max-w-xs mx-auto mb-6">
         Your pending invite has been completed. Open The Operator to start calling.
       </p>
@@ -296,7 +297,7 @@ function ExpiredScreen() {
       </IconBadge>
       <h1 className="font-heading font-bold text-2xl text-foreground mb-2">Invite expired</h1>
       <p className="text-muted-foreground text-sm max-w-xs mx-auto">
-        This QR code has expired - they're short-lived for security. Ask the person who shared it to generate a new one.
+        This QR code has expired - they&apos;re short-lived for security. Ask the person who shared it to generate a new one.
       </p>
     </motion.div>
   );
@@ -311,7 +312,7 @@ function UsedScreen() {
       <h1 className="font-heading font-bold text-2xl text-foreground mb-2">Already used</h1>
       <p className="text-muted-foreground text-sm max-w-xs mx-auto">
         This invite has already been accepted. Each QR code can only be used once.
-        If you haven't connected yet, ask for a new one.
+        If you haven&apos;t connected yet, ask for a new one.
       </p>
     </motion.div>
   );
@@ -325,7 +326,7 @@ function InvalidScreen() {
       </IconBadge>
       <h1 className="font-heading font-bold text-2xl text-foreground mb-2">Invalid invite</h1>
       <p className="text-muted-foreground text-sm max-w-xs mx-auto">
-        This QR code isn't recognised. Ask the person who shared it to generate a new one.
+        This QR code isn&apos;t recognised. Ask the person who shared it to generate a new one.
       </p>
     </motion.div>
   );
@@ -339,7 +340,7 @@ function NetworkErrorScreen() {
       </IconBadge>
       <h1 className="font-heading font-bold text-2xl text-foreground mb-2">No connection</h1>
       <p className="text-muted-foreground text-sm max-w-xs mx-auto mb-5">
-        We couldn't reach the server. Check your connection and try refreshing.
+        We couldn&apos;t reach the server. Check your connection and try refreshing.
       </p>
       <button
         onClick={() => window.location.reload()}
@@ -358,7 +359,7 @@ function AppOpeningScreen() {
         <Smartphone className="w-8 h-8 animate-bounce" />
       </IconBadge>
       <h1 className="font-heading font-bold text-2xl text-foreground mb-2">Opening The Operator…</h1>
-      <p className="text-muted-foreground text-sm">If the app doesn't open, you may need to install it.</p>
+      <p className="text-muted-foreground text-sm">If the app doesn&apos;t open, you may need to install it.</p>
     </motion.div>
   );
 }
@@ -417,8 +418,8 @@ function InstallAppScreen({
       </IconBadge>
       <h1 className="font-heading font-bold text-2xl text-foreground mb-2">Get The Operator</h1>
       <p className="text-muted-foreground text-sm max-w-xs mx-auto mb-4">
-        Download the app to accept this invite. Enter the phone number you'll
-        sign up with and we'll apply the invite automatically once you're in.
+        Download the app to accept this invite. Enter the phone number you&apos;ll
+        sign up with and we&apos;ll apply the invite automatically once you&apos;re in.
       </p>
 
       <form onSubmit={handleSubmit} className="mb-4 flex flex-col gap-2 text-left">
@@ -444,7 +445,7 @@ function InstallAppScreen({
           onClick={() => void save(false)}
           className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground transition-colors"
         >
-          Skip - I'll scan the QR code again after installing
+          Skip - I&apos;ll scan the QR code again after installing
         </button>
       </form>
 
@@ -502,7 +503,7 @@ function JoinRequestedScreen({ groupName }: { groupName?: string }) {
           : "Your join request has been sent."}
       </p>
       <p className="text-muted-foreground text-sm max-w-xs mx-auto mb-6">
-        The group owner will review it. You'll be notified in The Operator app once approved.
+        The group owner will review it. You&apos;ll be notified in The Operator app once approved.
       </p>
       <OpenAppButton />
     </motion.div>

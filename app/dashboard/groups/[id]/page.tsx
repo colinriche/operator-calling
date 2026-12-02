@@ -699,7 +699,7 @@ function InviteMemberCard({
         </Button>
       </form>
       <p className="text-xs text-muted-foreground mt-2">
-        They'll receive an in-app notification to accept.
+        They&apos;ll receive an in-app notification to accept.
       </p>
     </div>
   );
@@ -1279,7 +1279,7 @@ function SettingsCard({
       <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
         <h2 className="font-semibold text-foreground">Call window</h2>
         <p className="text-xs text-muted-foreground -mt-2">
-          Controls when the app's pairing algorithm schedules calls for this group.
+          Controls when the app&apos;s pairing algorithm schedules calls for this group.
         </p>
 
         <div>

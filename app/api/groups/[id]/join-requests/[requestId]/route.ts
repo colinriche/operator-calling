@@ -60,8 +60,8 @@ export async function PATCH(
     if (action === "approve") {
       const requesterId = requestData.requesterId;
       // Look up requester's profile for name/username
-      let displayName = requestData.requesterName ?? "Unknown";
-      let username = requestData.requesterUsername ?? "";
+      const displayName = requestData.requesterName ?? "Unknown";
+      const username = requestData.requesterUsername ?? "";
 
       batch.update(db.collection("groups").doc(id), {
         memberIds: FieldValue.arrayUnion(requesterId),

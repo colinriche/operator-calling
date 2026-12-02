@@ -154,7 +154,7 @@ export function WhyCallingSection({ compact }: { compact?: boolean } = {}) {
                   ))}
                 </div>
                 <div className="border-t border-background/10 pt-4 text-background/60 text-xs text-center">
-                  That's 15 minutes wasted. Call never happened.
+                  That&apos;s 15 minutes wasted. Call never happened.
                 </div>
               </div>
 
@@ -162,7 +162,7 @@ export function WhyCallingSection({ compact }: { compact?: boolean } = {}) {
                 <div className="text-center">
                   <div className="font-heading font-bold text-3xl mb-2">5 minutes.</div>
                   <div className="text-primary-foreground/80 text-sm">
-                    With The Operator, both sides answer, both sides connect. That's it.
+                    With The Operator, both sides answer, both sides connect. That&apos;s it.
                   </div>
                 </div>
               </div>

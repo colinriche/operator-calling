@@ -688,7 +688,7 @@ export function SuperAdminDashboard() {
             </Button>
             {!canSeedDashboardData && (
               <p className="text-xs text-muted-foreground">
-                You must have an admin role in Firestore (`user/&lt;uid&gt;` with `role: "admin"`).
+                You must have an admin role in Firestore (`user/&lt;uid&gt;` with `role: &quot;admin&quot;`).
               </p>
             )}
           </div>

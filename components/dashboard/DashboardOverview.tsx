@@ -33,7 +33,7 @@ export function DashboardOverview() {
         <h1 className="font-heading font-bold text-3xl text-foreground">
           Hey, {firstName} 👋
         </h1>
-        <p className="text-muted-foreground mt-1">Here's what's happening with your calls today.</p>
+        <p className="text-muted-foreground mt-1">Here&apos;s what&apos;s happening with your calls today.</p>
         {location && (
           <p className="flex items-center gap-1 text-sm text-muted-foreground mt-1">
             <MapPin className="w-3.5 h-3.5 shrink-0" />
