@@ -4,7 +4,8 @@ import { getFirestore, type Firestore } from "firebase/firestore";
 import { getStorage, type FirebaseStorage } from "firebase/storage";
 import { firebaseClientConfig } from "./firebase-env";
 
-// The project is `operator-calling`, hard-coded in lib/firebase-env.ts. The
+// The project is `operator-calling` (or, for local dev only, the app's dev project
+// via NEXT_PUBLIC_OPERATOR_WEB_PROJECT=dev), chosen in lib/firebase-env.ts. The
 // Admin SDK resolves through that same module, so the project the browser signs
 // in against is always the project the server verifies those tokens with.
 //
