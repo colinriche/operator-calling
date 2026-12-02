@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 // something that flips on when they are appointed.
 
 interface CallsState {
+  /** False for app-made groups: the switch does not affect their calls. */
+  applies?: boolean;
   callsEnabled: boolean;
   callsPausedReason: string | null;
   groupAdminId: string | null;
@@ -85,7 +87,8 @@ export function GroupCallsToggle({ groupId }: { groupId: string | null }) {
     }
   }
 
-  if (!groupId || (!state && !loading)) return null;
+  // Nothing until the state is known, so it never flashes on groups it does not apply to.
+  if (!groupId || !state || state.applies === false) return null;
 
   const enabled = state?.callsEnabled === true;
 
