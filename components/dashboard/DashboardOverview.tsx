@@ -101,16 +101,6 @@ export function DashboardOverview() {
                 </div>
               ))}
           </div>
-
-          <div className="mt-4 p-4 bg-primary/5 rounded-2xl border border-primary/15 flex items-center justify-between">
-            <div>
-              <p className="text-sm font-semibold text-foreground">Schedule a new call</p>
-              <p className="text-xs text-muted-foreground mt-0.5">Find a time that works for both of you</p>
-            </div>
-            <Link href="/dashboard/schedule" className={cn(buttonVariants({ size: "sm" }), "gradient-gold border-0 text-primary-foreground font-semibold")}>
-              Schedule
-            </Link>
-          </div>
         </div>
 
         {/* Notifications */}

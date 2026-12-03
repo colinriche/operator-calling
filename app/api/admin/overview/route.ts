@@ -3,6 +3,7 @@ import type { DocumentData } from "firebase-admin/firestore";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { countReports, normaliseReport, standingFromUser } from "@/lib/moderation-model";
+import { summariseCallLogs, thirtyDaysBefore } from "@/lib/call-stats";
 
 // ─── /api/admin/overview ─────────────────────────────────────────────────────
 //
@@ -10,11 +11,10 @@ import { countReports, normaliseReport, standingFromUser } from "@/lib/moderatio
 //
 // It could not stay there. The client SDK is bound by Firestore rules, and that
 // ruleset is the mobile app's - shared, changed through the main project's
-// Development branch, and not ours to edit. Three of the five reads were denied
+// Development branch, and not ours to edit. Reads like these were denied
 // outright:
 //
-//   • `schedules`            - no match block, so default deny
-//   • `admin_controls`       - same, for both the read and the write
+//   • `call_logs`            - server-written call records, not client-readable
 //   • `groups`               - the rule is `uid in memberIds || isAdmin()`, and
 //                              Firestore rejects an unconstrained collection
 //                              query it cannot prove is satisfiable. `isAdmin()`
@@ -34,8 +34,6 @@ import { countReports, normaliseReport, standingFromUser } from "@/lib/moderatio
 // operator-calling and nothing here changes.
 
 export const runtime = "nodejs";
-
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 function toDate(value: unknown): Date | null {
   if (value instanceof Date) return value;
@@ -64,12 +62,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const db = getAdminDb();
-    const [usersSnap, groupsSnap, reportsSnap, schedulesSnap, controlsSnap] = await Promise.all([
+    const now = new Date();
+    const [usersSnap, groupsSnap, reportsSnap, callLogsSnap] = await Promise.all([
       db.collection("user").get(),
       db.collection("groups").get(),
       db.collection("reports").get(),
-      db.collection("schedules").get(),
-      db.collection("admin_controls").doc("platform").get(),
+      // One record per call (lib/call-stats.ts); only what the counts need.
+      db.collection("call_logs").where("startedAt", ">=", thirtyDaysBefore(now)).select("startedAt", "status").get(),
     ]);
 
     const users = usersSnap.docs
@@ -97,27 +96,14 @@ export async function GET(req: NextRequest) {
       reportsSnap.docs.map((snap) => normaliseReport(snap.id, snap.data()))
     ).unresolved;
 
-    // Call activity is derived from `schedules` rather than sent as raw
-    // documents - the dashboard only ever showed the counts.
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const thirtyDaysAgo = new Date(now.getTime() - THIRTY_DAYS_MS);
-
-    let callsToday = 0;
-    let completedCalls30d = 0;
-    let failedCalls30d = 0;
-    for (const snap of schedulesSnap.docs) {
-      const data = snap.data() as DocumentData;
-      const scheduledAt = toDate(data.scheduledAt);
-      if (!scheduledAt) continue;
-      if (scheduledAt >= startOfToday) callsToday += 1;
-      if (scheduledAt < thirtyDaysAgo) continue;
-      const status = str(data.status, "pending");
-      if (status === "completed" || status === "confirmed") completedCalls30d += 1;
-      if (status === "missed" || status === "cancelled") failedCalls30d += 1;
-    }
-
-    const controls = (controlsSnap.exists ? controlsSnap.data() : {}) as DocumentData;
+    // Call activity: counts only, from the app's call records.
+    const { callsToday, completedCalls30d, failedCalls30d } = summariseCallLogs(
+      callLogsSnap.docs.map((snap) => {
+        const data = snap.data() as DocumentData;
+        return { startedAt: toDate(data.startedAt), status: str(data.status, "") };
+      }),
+      now
+    );
 
     return NextResponse.json({
       users,
@@ -126,58 +112,9 @@ export async function GET(req: NextRequest) {
       callsToday,
       completedCalls30d,
       failedCalls30d,
-      controls: {
-        allowNewUserSignups: controls.allowNewUserSignups !== false,
-        enableStrangerCalls: controls.enableStrangerCalls !== false,
-        maintenanceMode: controls.maintenanceMode === true,
-      },
     });
   } catch (err) {
     console.error("[admin/overview GET]", err);
-    return NextResponse.json({ error: "Server error" }, { status: 500 });
-  }
-}
-
-/**
- * Platform-wide switches - maintenance mode, new signups, stranger calls.
- *
- * super_admin only. These change the behaviour of the whole product for every
- * user, which is a different order of thing from the day-to-day admin work in
- * the capability table.
- */
-export async function PUT(req: NextRequest) {
-  const caller = await requireAdmin(req, { superAdminOnly: true });
-  if (!caller) {
-    return NextResponse.json({ error: "Super admin role required" }, { status: 403 });
-  }
-
-  let body: Record<string, unknown>;
-  try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: "Invalid body" }, { status: 400 });
-  }
-
-  const update: Record<string, unknown> = {};
-  for (const key of ["allowNewUserSignups", "enableStrangerCalls", "maintenanceMode"] as const) {
-    if (typeof body[key] === "boolean") update[key] = body[key];
-  }
-  if (Object.keys(update).length === 0) {
-    return NextResponse.json({ error: "No recognised control in body" }, { status: 400 });
-  }
-
-  try {
-    await getAdminDb()
-      .collection("admin_controls")
-      .doc("platform")
-      .set(
-        { ...update, updatedBy: caller.email, updatedAt: new Date() },
-        { merge: true }
-      );
-    console.log(`[admin/overview] ${caller.email} set ${JSON.stringify(update)}`);
-    return NextResponse.json({ success: true, controls: update });
-  } catch (err) {
-    console.error("[admin/overview PUT]", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

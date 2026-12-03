@@ -19,8 +19,6 @@ import {
 import {
   BarChart3,
   Calendar,
-  CheckCircle2,
-  Clock,
   Loader2,
   Phone,
   Plus,
@@ -122,11 +120,6 @@ function toStringOrFallback(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
 
-function percent(numerator: number, denominator: number): string {
-  if (denominator <= 0) return "0%";
-  return `${Math.round((numerator / denominator) * 100)}%`;
-}
-
 function formatDate(date: Date | null): string {
   if (!date) return "unknown";
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -150,14 +143,9 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
 
   // ── Members / Settings tab state (real Firestore data) ───────────────────
   const [inviteEmail, setInviteEmail] = useState("");
-  const [allowWeekends, setAllowWeekends] = useState(false);
-  const [callWindowStart, setCallWindowStart] = useState("09:00");
-  const [callWindowEnd, setCallWindowEnd] = useState("22:00");
-  const [maxCallsPerDay, setMaxCallsPerDay] = useState("3");
   const [groupName, setGroupName] = useState("Your group");
   const [groupDescription, setGroupDescription] = useState("");
   const [groupPrivate, setGroupPrivate] = useState(false);
-  const [allowMemberCalls, setAllowMemberCalls] = useState(true);
   const [requiresApproval, setRequiresApproval] = useState(false);
   const [groupInterests, setGroupInterests] = useState<string[]>([]);
 
@@ -174,20 +162,16 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
   }, [noGroup, adminLoading, isAdmin, router]);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [pendingInvites, setPendingInvites] = useState<PendingInviteRow[]>([]);
-  const [callsThisMonth, setCallsThisMonth] = useState(0);
-  const [avgCallLength, setAvgCallLength] = useState(0);
-  const [connectionRate, setConnectionRate] = useState("0%");
+  const [callsThisMonth, setCallsThisMonth] = useState<number | null>(null);
   const [openReports, setOpenReports] = useState(0);
   const [bannedMembers, setBannedMembers] = useState(0);
 
   const stats = useMemo(
     () => [
       { icon: Users, label: "Total members", value: members.filter((m) => m.status === "active").length.toString() },
-      { icon: BarChart3, label: "Calls this month", value: callsThisMonth.toString() },
-      { icon: Clock, label: "Avg call length", value: `${avgCallLength.toFixed(1)} min` },
-      { icon: CheckCircle2, label: "Connection rate", value: connectionRate },
+      { icon: BarChart3, label: "Group calls this month", value: callsThisMonth === null ? "-" : callsThisMonth.toString() },
     ],
-    [avgCallLength, callsThisMonth, connectionRate, members]
+    [callsThisMonth, members]
   );
 
   // ── Schedule tab state ────────────────────────────────────────────────────
@@ -311,32 +295,16 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
           blockedCollections.push("invites");
         }
 
-        const thisMonthStart = new Date();
-        thisMonthStart.setDate(1);
-        thisMonthStart.setHours(0, 0, 0, 0);
-        let monthCalls = 0;
-        let durationTotal = 0;
-        let durationCount = 0;
-        let completed = 0;
-        let failed = 0;
+        // The group's scheduled calls that started this month (server side:
+        // see /api/groups/[id]/stats).
+        let monthCalls: number | null = null;
         try {
-          const schedulesSnap = await getDocs(
-            query(collection(db, "schedules"), where("groupId", "==", selectedGroupId))
-          );
-          for (const scheduleDoc of schedulesSnap.docs) {
-            const data = scheduleDoc.data() as Record<string, unknown>;
-            const scheduledAtDate = toDate(data.scheduledAt);
-            const status = toStringOrFallback(data.status, "pending");
-            if (scheduledAtDate && scheduledAtDate >= thisMonthStart) monthCalls += 1;
-            if (typeof data.durationMinutes === "number") {
-              durationTotal += data.durationMinutes;
-              durationCount += 1;
-            }
-            if (status === "completed" || status === "confirmed") completed += 1;
-            if (status === "missed" || status === "cancelled") failed += 1;
-          }
+          const res = await fetch(`/api/groups/${encodeURIComponent(selectedGroupId)}/stats`, {
+            headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+          });
+          if (res.ok) monthCalls = ((await res.json()) as { groupCallsThisMonth?: number }).groupCallsThisMonth ?? 0;
         } catch {
-          blockedCollections.push("schedules");
+          // shown as a dash
         }
 
         if (cancelled) return;
@@ -346,29 +314,12 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         setGroupName(toStringOrFallback(groupData.name, "Your group"));
         setGroupDescription(toStringOrFallback(groupData.description, ""));
         setGroupPrivate(Boolean(groupData.isPrivate));
-        setAllowMemberCalls(Boolean(groupData.allowMemberCalls ?? true));
         setRequiresApproval(groupData.requiresApproval === true);
         setGroupInterests(normalizeInterests(groupData.interests));
-
-        const scheduleSettings =
-          groupData.scheduleSettings && typeof groupData.scheduleSettings === "object"
-            ? (groupData.scheduleSettings as Record<string, unknown>)
-            : {};
-        const allowedHours =
-          scheduleSettings.allowedHours && typeof scheduleSettings.allowedHours === "object"
-            ? (scheduleSettings.allowedHours as Record<string, unknown>)
-            : {};
-
-        setCallWindowStart(toStringOrFallback(allowedHours.start, "09:00"));
-        setCallWindowEnd(toStringOrFallback(allowedHours.end, "22:00"));
-        setAllowWeekends(Boolean(scheduleSettings.allowWeekends ?? false));
-        setMaxCallsPerDay(String(scheduleSettings.maxCallsPerDay ?? 3));
 
         setMembers(rows.sort((a, b) => a.name.localeCompare(b.name)));
         setPendingInvites(inviteRows);
         setCallsThisMonth(monthCalls);
-        setAvgCallLength(durationCount > 0 ? durationTotal / durationCount : 0);
-        setConnectionRate(percent(completed, completed + failed));
 
         try {
           const reportsSnap = await getDocs(
@@ -527,22 +478,6 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
     }
   }
 
-  async function saveScheduleSettings() {
-    if (!groupId) return;
-    try {
-      await updateDoc(doc(db, "groups", groupId), {
-        scheduleSettings: {
-          allowedHours: { start: callWindowStart, end: callWindowEnd },
-          allowWeekends,
-          maxCallsPerDay: Number(maxCallsPerDay),
-        },
-      });
-      toast.success("Schedule settings saved");
-    } catch (error) {
-      toast.error(`Failed saving schedule settings: ${error instanceof Error ? error.message : "Unknown error"}`);
-    }
-  }
-
   async function saveGroupSettings() {
     if (!groupId) return;
     try {
@@ -550,7 +485,6 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         name: groupName,
         description: groupDescription,
         isPrivate: groupPrivate,
-        allowMemberCalls,
         requiresApproval: !groupPrivate && requiresApproval,
         interests: normalizeInterests(groupInterests),
       });
@@ -668,7 +602,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
       <GroupCallsToggle groupId={groupId} />
 
       {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <div className="grid grid-cols-2 gap-4 mb-8">
         {stats.map((stat) => (
           <div key={stat.label} className="bg-card rounded-2xl p-4 border border-border/60">
             <div className="flex items-center gap-2 mb-2">
@@ -960,70 +894,30 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
             )}
           </div>
 
-          {/* Call window settings */}
-          <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
-            <h2 className="font-semibold text-foreground text-sm">Default call window</h2>
-            <p className="text-xs text-muted-foreground -mt-3">
-              Used when the platform auto-schedules calls for your group.
-            </p>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label className="text-xs text-muted-foreground mb-1 block">Window start</Label>
-                <Input type="time" value={callWindowStart} onChange={(e) => setCallWindowStart(e.target.value)} />
-              </div>
-              <div>
-                <Label className="text-xs text-muted-foreground mb-1 block">Window end</Label>
-                <Input type="time" value={callWindowEnd} onChange={(e) => setCallWindowEnd(e.target.value)} />
-              </div>
-            </div>
-            <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">Max calls per member per day</Label>
-              <Input
-                type="number"
-                min="1"
-                max="10"
-                value={maxCallsPerDay}
-                onChange={(e) => setMaxCallsPerDay(e.target.value)}
-                className="w-24"
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-foreground">Allow weekend calls</p>
-                <p className="text-xs text-muted-foreground">Members can be connected on Saturdays and Sundays</p>
-              </div>
-              <Switch checked={allowWeekends} onCheckedChange={setAllowWeekends} />
-            </div>
-            <Button
-              className="gradient-gold border-0 text-primary-foreground font-semibold"
-              onClick={() => { void saveScheduleSettings(); }}
-            >
-              Save settings
-            </Button>
-          </div>
+          {/* "Default call window" (scheduleSettings: hours, max calls a day, weekends)
+              was here: nothing in the app or its pairing reads it. The stored value stays. */}
         </TabsContent>
 
         {/* ── Moderation ── */}
         <TabsContent value="moderation" className="space-y-4">
           <div className="bg-card rounded-2xl p-6 border border-border/60">
-            <h2 className="font-semibold text-foreground mb-4">Moderation tools</h2>
-            <div className="space-y-3">
+            <h2 className="font-semibold text-foreground mb-4">Moderation</h2>
+            {/* The "Open" buttons (reported calls, banned members, admin notice) did
+                nothing; the counts stay. Reports are handled by the Operator team. */}
+            <div className="grid grid-cols-2 gap-3">
               {[
-                { action: "View reported calls", desc: `${openReports} open reports`, variant: "outline" as const },
-                { action: "View banned members", desc: `${bannedMembers} banned members`, variant: "outline" as const },
-                { action: "Post admin notice", desc: "Send a message to all group members", variant: "default" as const },
+                { label: "Open reports", value: openReports },
+                { label: "Banned members", value: bannedMembers },
               ].map((item) => (
-                <div key={item.action} className="flex items-center justify-between p-4 rounded-xl border border-border/60">
-                  <div>
-                    <p className="text-sm font-semibold text-foreground">{item.action}</p>
-                    <p className="text-xs text-muted-foreground">{item.desc}</p>
-                  </div>
-                  <Button size="sm" variant={item.variant} className={item.variant === "default" ? "gradient-gold border-0 text-primary-foreground" : ""}>
-                    Open
-                  </Button>
+                <div key={item.label} className="p-4 rounded-xl border border-border/60">
+                  <p className="text-xs text-muted-foreground">{item.label}</p>
+                  <p className="font-heading font-bold text-xl text-foreground">{item.value}</p>
                 </div>
               ))}
             </div>
+            <p className="text-xs text-muted-foreground mt-3">
+              Reports from this group go to the Operator team, who review them.
+            </p>
           </div>
         </TabsContent>
 
@@ -1063,15 +957,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
               <Label className="text-sm font-medium mb-1.5 block">Interests</Label>
               <InterestsPicker value={groupInterests} onChange={setGroupInterests} />
             </div>
-            <div className="flex items-start justify-between gap-4 pt-2 border-t border-border">
-              <div>
-                <p className="text-sm font-medium text-foreground">Allow member-to-member calls</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Members can initiate calls with each other outside scheduled windows.
-                </p>
-              </div>
-              <Switch checked={allowMemberCalls} onCheckedChange={setAllowMemberCalls} />
-            </div>
+            {/* "Allow member-to-member calls" (allowMemberCalls) was here: nothing reads it. */}
             <Button
               className="gradient-gold border-0 text-primary-foreground font-semibold"
               onClick={() => { void saveGroupSettings(); }}

@@ -8,12 +8,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdminRole } from "@/hooks/useAdminRole";
-import { seedDashboardStarterData } from "@/lib/dashboardSeed";
 import { OutreachSourcesPanel } from "@/components/admin/OutreachSourcesPanel";
 import { ReportsQueue } from "@/components/admin/ReportsQueue";
 import { GroupRequestsPanel } from "@/components/admin/GroupRequestsPanel";
@@ -61,13 +59,8 @@ interface ArchiveRow {
 const USER_MANAGEMENT_FUNCTION_URL = `https://us-central1-${firebaseProjectId()}.cloudfunctions.net/sendFcmMessage`;
 
 export function SuperAdminDashboard() {
-  const { user, profile, loading: authLoading } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [userSearch, setUserSearch] = useState("");
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
-  const [newUserSignups, setNewUserSignups] = useState(true);
-  const [strangerCalls, setStrangerCalls] = useState(true);
-  const [isSeedingDashboardData, setIsSeedingDashboardData] = useState(false);
-  const [isSavingControls, setIsSavingControls] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState<UserRow[]>([]);
@@ -84,8 +77,7 @@ export function SuperAdminDashboard() {
 
   // Authority comes from the `admins` collection, not from the `user` document
   // - see hooks/useAdminRole.ts. Server routes re-check regardless.
-  const { isAdmin, isSuperAdmin } = useAdminRole();
-  const canSeedDashboardData = isAdmin;
+  const { isSuperAdmin } = useAdminRole();
   const canPermanentlyDeleteArchives = isSuperAdmin;
 
   const filteredUsers = users.filter(
@@ -156,9 +148,6 @@ export function SuperAdminDashboard() {
         setCallsToday(data.callsToday ?? 0);
         setCompletedCalls30d(data.completedCalls30d ?? 0);
         setFailedCalls30d(data.failedCalls30d ?? 0);
-        setNewUserSignups(data.controls?.allowNewUserSignups !== false);
-        setStrangerCalls(data.controls?.enableStrangerCalls !== false);
-        setMaintenanceMode(data.controls?.maintenanceMode === true);
       } catch (error) {
         if (!cancelled) {
           toast.error(
@@ -315,97 +304,6 @@ export function SuperAdminDashboard() {
       );
     } finally {
       setPurgingArchiveId(null);
-    }
-  }
-
-  async function handleSeedDashboardData() {
-    if (!user) {
-      toast.error("Please sign in first.");
-      return;
-    }
-
-    if (!canSeedDashboardData) {
-      toast.error("Admin role required for this action.");
-      return;
-    }
-
-    try {
-      setIsSeedingDashboardData(true);
-      const result = await seedDashboardStarterData({
-        uid: user.uid,
-        email: user.email,
-        displayName: profile?.displayName ?? user.displayName,
-      });
-
-      const seededCount =
-        result.users +
-        result.groups +
-        result.memberships +
-        result.schedules +
-        result.callbacks +
-        result.notifications +
-        result.invites +
-        result.reports +
-        result.adminControls;
-
-      if (result.failures.length === 0) {
-        toast.success(
-          `Seed complete: ${result.schedules} schedules, ${result.reports} reports, ${result.invites} invites, ${result.notifications} notifications.`
-        );
-        return;
-      }
-
-      if (seededCount > 0) {
-        toast.warning(
-          `Seeded ${seededCount} records, but some writes failed (${result.failures.map((f) => f.collection).join(", ")}).`
-        );
-      } else {
-        const firstFailure = result.failures[0];
-        toast.error(
-          `Failed to seed: ${firstFailure.collection}${firstFailure.code ? ` (${firstFailure.code})` : ""}.`
-        );
-      }
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Unknown error while seeding dashboard data.";
-      toast.error(`Failed to seed dashboard data: ${message}`);
-    } finally {
-      setIsSeedingDashboardData(false);
-    }
-  }
-
-  // Server-side: `admin_controls` has no rules block, so a client write is
-  // denied. The route also restricts these platform-wide switches to super_admin.
-  async function savePlatformControls(next: {
-    allowNewUserSignups?: boolean;
-    enableStrangerCalls?: boolean;
-    maintenanceMode?: boolean;
-  }) {
-    if (!user) {
-      toast.error("Please sign in first.");
-      return;
-    }
-    try {
-      setIsSavingControls(true);
-      const token = await user.getIdToken();
-      const res = await fetch("/api/admin/overview", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(next),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Failed to save");
-    } catch (error) {
-      toast.error(
-        `Failed saving platform control: ${
-          error instanceof Error ? error.message : "Unknown error"
-        }`
-      );
-    } finally {
-      setIsSavingControls(false);
     }
   }
 
@@ -667,74 +565,11 @@ export function SuperAdminDashboard() {
             </div>
           </div>
 
-          {/* Platform controls */}
-          <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
-            <h2 className="font-semibold text-foreground">Platform controls</h2>
-            {[
-              {
-                label: "Allow new user signups",
-                desc: "Disable to temporarily freeze registrations.",
-                checked: newUserSignups,
-                onChange: (value: boolean) => {
-                  setNewUserSignups(value);
-                  void savePlatformControls({ allowNewUserSignups: value });
-                },
-              },
-              {
-                label: "Enable stranger-matched calls",
-                desc: "Global toggle for the opt-in matched calling feature.",
-                checked: strangerCalls,
-                onChange: (value: boolean) => {
-                  setStrangerCalls(value);
-                  void savePlatformControls({ enableStrangerCalls: value });
-                },
-              },
-              {
-                label: "Maintenance mode",
-                desc: "Shows a maintenance page to all non-admin users.",
-                checked: maintenanceMode,
-                onChange: (value: boolean) => {
-                  setMaintenanceMode(value);
-                  void savePlatformControls({ maintenanceMode: value });
-                },
-                danger: true,
-              },
-            ].map((item) => (
-              <div key={item.label} className={`flex items-start justify-between gap-4 ${item.danger ? "pt-4 border-t border-destructive/20" : ""}`}>
-                <div>
-                  <p className={`text-sm font-medium ${item.danger ? "text-destructive" : "text-foreground"}`}>{item.label}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{item.desc}</p>
-                </div>
-                <Switch
-                  checked={item.checked}
-                  disabled={isSavingControls}
-                  onCheckedChange={(v) => {
-                    item.onChange(v);
-                    toast[item.danger && v ? "error" : "success"](`${item.label} ${v ? "enabled" : "disabled"}`);
-                  }}
-                />
-              </div>
-            ))}
-          </div>
+          {/* Platform controls (new signups, stranger calls, maintenance mode) were here:
+              nothing in the app, functions or website obeyed them. */}
 
-          <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-4">
-            <h2 className="font-semibold text-foreground">Dashboard setup</h2>
-            <p className="text-sm text-muted-foreground">
-              Seed starter Firestore records for dashboard calls, notifications, and groups in this environment.
-            </p>
-            <Button
-              onClick={handleSeedDashboardData}
-              disabled={isSeedingDashboardData || !canSeedDashboardData}
-              className="gradient-gold border-0 text-primary-foreground"
-            >
-              {isSeedingDashboardData ? "Seeding..." : "Seed dashboard starter data"}
-            </Button>
-            {!canSeedDashboardData && (
-              <p className="text-xs text-muted-foreground">
-                You must have an admin role in Firestore (`user/&lt;uid&gt;` with `role: &quot;admin&quot;`).
-              </p>
-            )}
-          </div>
+          {/* "Seed dashboard starter data" was here: it wrote sample groups, reports and
+              notifications into the real database. */}
         </TabsContent>
       </Tabs>
     </div>

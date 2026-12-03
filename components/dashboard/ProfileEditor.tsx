@@ -10,7 +10,6 @@ import { db } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
@@ -52,8 +51,6 @@ export function ProfileEditor() {
   const [interests, setInterests] = useState<string[]>([]);
   const [newInterest, setNewInterest] = useState("");
 
-  const [availStart, setAvailStart] = useState("09:00");
-  const [availEnd, setAvailEnd] = useState("22:00");
   const [allowUnknown, setAllowUnknown] = useState(false);
   const [restrictionPeriod, setRestrictionPeriod] = useState<string>("");
   const [restrictionMax, setRestrictionMax] = useState<string>("");
@@ -61,9 +58,6 @@ export function ProfileEditor() {
   const [showOnline, setShowOnline] = useState(true);
   const [allowDiscovery, setAllowDiscovery] = useState(true);
 
-  const [emailNotifs, setEmailNotifs] = useState(true);
-  const [pushNotifs, setPushNotifs] = useState(true);
-  const [reminderNotifs, setReminderNotifs] = useState(true);
   const [qrInviteUrl, setQrInviteUrl] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [qrExpiresAt, setQrExpiresAt] = useState<string | null>(null);
@@ -109,16 +103,11 @@ export function ProfileEditor() {
     setCity(profile.city ?? "");
     setCountry(profile.country ?? "");
     setInterests(profile.interests ?? []);
-    setAvailStart(profile.callPreferences?.availableHours?.start ?? "09:00");
-    setAvailEnd(profile.callPreferences?.availableHours?.end ?? "22:00");
     setAllowUnknown(profile.callPreferences?.allowUnknownCalls ?? false);
     setRestrictionPeriod(profile.autoCallRestrictionPeriod ?? "");
     setRestrictionMax(profile.autoCallRestrictionMax ? String(profile.autoCallRestrictionMax) : "");
     setShowOnline(profile.privacy?.showOnlineStatus ?? true);
     setAllowDiscovery(profile.privacy?.allowGroupDiscovery ?? true);
-    setEmailNotifs(profile.notifications?.email ?? true);
-    setPushNotifs(profile.notifications?.push ?? true);
-    setReminderNotifs(profile.notifications?.upcomingCallReminder ?? true);
   }
 
   const completeness = Math.min(
@@ -154,16 +143,11 @@ export function ProfileEditor() {
         country,
         interests,
         completeness,
-        "callPreferences.availableHours.start": availStart,
-        "callPreferences.availableHours.end": availEnd,
         "callPreferences.allowUnknownCalls": allowUnknown,
         autoCallRestrictionPeriod: restrictionPeriod || null,
         autoCallRestrictionMax: restrictionMax ? parseInt(restrictionMax) : null,
         "privacy.showOnlineStatus": showOnline,
         "privacy.allowGroupDiscovery": allowDiscovery,
-        "notifications.email": emailNotifs,
-        "notifications.push": pushNotifs,
-        "notifications.upcomingCallReminder": reminderNotifs,
         updatedAt: serverTimestamp(),
       });
       toast.success("Profile saved");
@@ -300,51 +284,6 @@ export function ProfileEditor() {
       // User cancelled share; no toast needed.
     }
   }
-
-  async function handlePushNotificationsChange(next: boolean) {
-    if (!next) {
-      setPushNotifs(false);
-      return;
-    }
-
-    if (typeof window === "undefined" || typeof Notification === "undefined") {
-      toast.error("Push notifications are not supported in this browser.");
-      setPushNotifs(false);
-      return;
-    }
-
-    if (Notification.permission === "granted") {
-      setPushNotifs(true);
-      return;
-    }
-
-    if (Notification.permission === "denied") {
-      toast.error("Notification access is blocked. Enable it in your browser settings.");
-      setPushNotifs(false);
-      return;
-    }
-
-    try {
-      const permission = await Notification.requestPermission();
-      if (permission === "granted") {
-        setPushNotifs(true);
-        toast.success("Notification access enabled.");
-      } else if (permission === "denied") {
-        setPushNotifs(false);
-        toast.error("Notification access denied.");
-      } else {
-        setPushNotifs(false);
-      }
-    } catch {
-      setPushNotifs(false);
-      toast.error("Could not request notification access.");
-    }
-  }
-
-  const pushPermission =
-    typeof window !== "undefined" && typeof Notification !== "undefined"
-      ? Notification.permission
-      : "unsupported";
 
   useEffect(() => {
     if (!user || qrInviteUrl) return;
@@ -550,20 +489,8 @@ export function ProfileEditor() {
         {/* Call preferences */}
         <TabsContent value="calls" className="space-y-4">
           <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
-            <div>
-              <Label className="text-sm font-medium mb-3 block">Available for calls</Label>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label className="text-xs text-muted-foreground mb-1 block">From</Label>
-                  <Input type="time" value={availStart} onChange={(e) => setAvailStart(e.target.value)} />
-                </div>
-                <div>
-                  <Label className="text-xs text-muted-foreground mb-1 block">Until</Label>
-                  <Input type="time" value={availEnd} onChange={(e) => setAvailEnd(e.target.value)} />
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground mt-2">The Operator will only attempt calls within this window.</p>
-            </div>
+            {/* "Available for calls" (callPreferences.availableHours) is hidden: nothing in the
+                app or its pairing reads it. The stored value is left alone. */}
 
             {/* "Allow matched calls with strangers" (callPreferences.allowUnknownCalls) is
                 hidden until the app and its pairing honour it; saving keeps the stored value. */}
@@ -626,46 +553,15 @@ export function ProfileEditor() {
 
         {/* Notifications */}
         <TabsContent value="notifs" className="space-y-4">
-          <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium text-foreground">Email notifications</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Receive call confirmations and summaries by email.
-                </p>
-              </div>
-              <Switch checked={emailNotifs} onCheckedChange={setEmailNotifs} />
-            </div>
-
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium text-foreground">Push notifications</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Get real-time alerts on your device.
-                </p>
-                <p
-                  className={`text-xs mt-1 ${
-                    pushPermission === "denied" ? "text-destructive" : "text-muted-foreground"
-                  }`}
-                >
-                  {pushPermission === "granted" && "Browser access: enabled."}
-                  {pushPermission === "default" && "Browser access: not requested yet."}
-                  {pushPermission === "denied" && "Browser access: blocked. Enable notifications in browser site settings."}
-                  {pushPermission === "unsupported" && "Browser access: not supported on this browser."}
-                </p>
-              </div>
-              <Switch checked={pushNotifs} onCheckedChange={handlePushNotificationsChange} />
-            </div>
-
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium text-foreground">Upcoming call reminders</p>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Get a reminder 15 minutes before a scheduled call.
-                </p>
-              </div>
-              <Switch checked={reminderNotifs} onCheckedChange={setReminderNotifs} />
-            </div>
+          {/* Email, push and reminder switches were here; nothing sent any of them.
+              The stored user.notifications values are left alone. */}
+          <div className="bg-card rounded-2xl p-6 border border-border/60">
+            <p className="text-sm font-medium text-foreground">Notifications come from the Operator app</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Calls, requests and invites notify you on your phone. To change them, use your phone&apos;s
+              notification settings for the Operator app. The website doesn&apos;t send emails or browser
+              notifications.
+            </p>
           </div>
         </TabsContent>
       </Tabs>
