@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Timestamp,
-  addDoc,
   arrayRemove,
   collection,
   deleteField,
@@ -11,7 +10,6 @@ import {
   getDoc,
   getDocs,
   query,
-  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -65,7 +63,7 @@ interface MemberRow {
 
 interface PendingInviteRow {
   id: string;
-  email: string;
+  label: string;
   sentAt: Date | null;
 }
 
@@ -142,7 +140,8 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
   const { user } = useAuth();
 
   // ── Members / Settings tab state (real Firestore data) ───────────────────
-  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteUsername, setInviteUsername] = useState("");
+  const [inviting, setInviting] = useState(false);
   const [groupName, setGroupName] = useState("Your group");
   const [groupDescription, setGroupDescription] = useState("");
   const [groupPrivate, setGroupPrivate] = useState(false);
@@ -274,25 +273,22 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
           };
         });
 
+        // Pending invites: username invites (group_invites), the ones the app shows.
         let inviteRows: PendingInviteRow[] = [];
         try {
-          const invitesSnap = await getDocs(
-            query(
-              collection(db, "invites"),
-              where("groupId", "==", selectedGroupId),
-              where("status", "==", "pending")
-            )
-          );
-          inviteRows = invitesSnap.docs.map((docSnap) => {
-            const data = docSnap.data() as Record<string, unknown>;
-            return {
-              id: docSnap.id,
-              email: toStringOrFallback(data.invitedEmail, "Unknown email"),
-              sentAt: toDate(data.createdAt),
-            };
+          const res = await fetch(`/api/groups/${selectedGroupId}`, {
+            headers: { Authorization: `Bearer ${await user.getIdToken()}` },
           });
+          if (res.ok) {
+            const body = (await res.json()) as { pendingInvites?: { id: string; inviteeName?: string; inviteeUsername?: string; createdAt?: string | null }[] };
+            inviteRows = (body.pendingInvites ?? []).map((inv) => ({
+              id: inv.id,
+              label: inv.inviteeName || inv.inviteeUsername || "Someone",
+              sentAt: inv.createdAt ? new Date(inv.createdAt) : null,
+            }));
+          }
         } catch {
-          blockedCollections.push("invites");
+          // The list is a convenience; inviting still works without it.
         }
 
         // The group's scheduled calls that started this month (server side:
@@ -424,27 +420,29 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
 
   // ── Handlers ─────────────────────────────────────────────────────────────
 
+  // Invite by username: the invite appears in the person's app (group_invites).
+  // There was an email box here that saved an invite nothing read and sent no email.
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
-    if (!inviteEmail || !user || !groupId) return;
+    const username = inviteUsername.trim().replace(/^@/, "").toLowerCase();
+    if (!username || !user || !groupId) return;
+    setInviting(true);
     try {
-      const expiresAt = Timestamp.fromDate(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));
-      await addDoc(collection(db, "invites"), {
-        groupId,
-        invitedEmail: inviteEmail.trim().toLowerCase(),
-        invitedBy: user.uid,
-        status: "pending",
-        createdAt: serverTimestamp(),
-        expiresAt,
+      const res = await fetch(`/api/groups/${groupId}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await user.getIdToken()}` },
+        body: JSON.stringify({ username }),
       });
-      setPendingInvites((prev) => [
-        { id: `${Date.now()}`, email: inviteEmail.trim().toLowerCase(), sentAt: new Date() },
-        ...prev,
-      ]);
-      toast.success(`Invite sent to ${inviteEmail}`);
-      setInviteEmail("");
+      const body = (await res.json().catch(() => ({}))) as { inviteeName?: string; error?: string };
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      const name = body.inviteeName || username;
+      setPendingInvites((prev) => [{ id: `${Date.now()}`, label: name, sentAt: new Date() }, ...prev]);
+      toast.success(`Invite sent to ${name}. It shows in their Operator app.`);
+      setInviteUsername("");
     } catch (error) {
-      toast.error(`Failed to send invite: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(`Couldn't invite: ${error instanceof Error ? error.message : "Unknown error"}`);
+    } finally {
+      setInviting(false);
     }
   }
 
@@ -637,22 +635,23 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
             </div>
             <form onSubmit={handleInvite} className="flex gap-2">
               <Input
-                type="email"
-                placeholder="Email address"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="Their Operator username"
+                aria-label="Username"
+                value={inviteUsername}
+                onChange={(e) => setInviteUsername(e.target.value)}
+                autoCapitalize="none"
                 className="flex-1"
               />
-              <Button type="submit" className="gradient-gold border-0 text-primary-foreground font-semibold">
-                Send invite
+              <Button type="submit" disabled={inviting || !inviteUsername.trim()} className="gradient-gold border-0 text-primary-foreground font-semibold">
+                {inviting ? "Sending..." : "Send invite"}
               </Button>
             </form>
             {pendingInvites.length > 0 && (
               <div className="mt-4 space-y-2">
                 <p className="text-xs text-muted-foreground font-medium">Pending invites</p>
                 {pendingInvites.map((inv) => (
-                  <div key={inv.email} className="flex items-center justify-between text-xs">
-                    <span className="text-foreground">{inv.email}</span>
+                  <div key={inv.id} className="flex items-center justify-between text-xs">
+                    <span className="text-foreground">{inv.label}</span>
                     <span className="text-muted-foreground">Sent {formatRelativeDate(inv.sentAt)}</span>
                   </div>
                 ))}
