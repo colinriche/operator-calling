@@ -53,8 +53,9 @@ const CLIENT_CONFIG: FirebaseClientConfig = {
 // The mobile app's dev flavour uses `webrtc-clone-dc88c`. Testing the website
 // and the app together (shared users, groups, invites, scheduled calls) needs
 // the website on that same project, on a developer's machine. It is chosen only
-// by NEXT_PUBLIC_OPERATOR_WEB_PROJECT=dev, exactly, and only outside production
-// builds: `next build` / Vercel refuse it, and any other value is an error
+// by NEXT_PUBLIC_OPERATOR_WEB_PROJECT=dev, exactly, and only on a developer's
+// machine or a Vercel preview (the dev website, from the `development` branch):
+// Vercel production and other production builds refuse it, and any other value is an error
 // rather than a silent fallback. Unset (or "prod") is operator-calling, as before.
 // The browser and the server read the same NEXT_PUBLIC_ variable, so they always
 // agree on the project. Server credentials must then be a dev service account.
@@ -74,15 +75,20 @@ const DEV_CLIENT_CONFIG: FirebaseClientConfig = {
 /** Which project the switch names. Throws on anything but unset/"prod"/"dev". */
 export function selectedProject(
   value: string | undefined = process.env.NEXT_PUBLIC_OPERATOR_WEB_PROJECT,
-  nodeEnv: string | undefined = process.env.NODE_ENV
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+  // Vercel sets this ("production" / "preview" / "development") for the build and
+  // inlines it for the browser too, so both sides read the same value.
+  vercelEnv: string | undefined = process.env.NEXT_PUBLIC_VERCEL_ENV
 ): "prod" | "dev" {
   const v = (value ?? "").trim();
   if (v === "" || v === "prod") return "prod";
   if (v !== "dev") {
     throw new Error(`[firebase-env] ${PROJECT_SWITCH_VAR}="${v}" is not a project; use "dev" or leave it unset.`);
   }
-  if (nodeEnv === "production") {
-    throw new Error(`[firebase-env] ${PROJECT_SWITCH_VAR}=dev is for local development only; production builds use operator-calling.`);
+  // The live site is always operator-calling. Vercel preview builds (the
+  // `development` branch's dev website) may use dev; other production builds may not.
+  if (vercelEnv === "production" || (nodeEnv === "production" && vercelEnv !== "preview")) {
+    throw new Error(`[firebase-env] ${PROJECT_SWITCH_VAR}=dev is for local development and Vercel previews only; production uses operator-calling.`);
   }
   return "dev";
 }
