@@ -168,10 +168,11 @@ describe("finding 3: /api/invite/process trusts only the verified number", () =>
     expect(invitesWritten()).toHaveLength(0);
   });
 
-  it("writes the phone-keyed invite only for the verified number", async () => {
+  it("a verified number gets one contact request, not a second phone invite", async () => {
     await run("+447900000001", "+447900000001");
-    const written = invitesWritten();
-    expect(written).toHaveLength(1);
-    expect((written[0][1] as { phoneNumber: string }).phoneNumber).toBe("+447900000001");
+    expect(invitesWritten()).toHaveLength(0);
+    const requests = batchSet.mock.calls.filter(([, data]) => (data as { via?: string; senderId?: string }).via === "sms_link"
+      && (data as { senderId?: string }).senderId === "inviter1");
+    expect(requests).toHaveLength(1);
   });
 });

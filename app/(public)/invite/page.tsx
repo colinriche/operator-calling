@@ -19,6 +19,9 @@ export default async function InvitePage({ searchParams }: Props) {
       ? `/signup?ref=${encodeURIComponent(ref)}&gid=${encodeURIComponent(gid)}`
       : "/signup";
 
+  // Already have an account: sign in with the same invite, so it is still processed.
+  const loginHref = signupHref.replace(/^\/signup/, "/login");
+
   return (
     <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
       <div className="max-w-md w-full text-center space-y-8">
@@ -48,7 +51,7 @@ export default async function InvitePage({ searchParams }: Props) {
           </Link>
           <p className="text-sm text-muted-foreground">
             Already have an account?{" "}
-            <Link href="/login" className="text-primary hover:underline font-medium">
+            <Link href={loginHref} className="text-primary hover:underline font-medium">
               Sign in
             </Link>
           </p>

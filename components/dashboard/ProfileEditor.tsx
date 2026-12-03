@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { getIdToken } from "firebase/auth";
-import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { doc, updateDoc, serverTimestamp, arrayUnion, Timestamp } from "firebase/firestore";
+import { ProfilePhoto } from "@/components/dashboard/ProfilePhoto";
 import { db } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -94,7 +95,8 @@ export function ProfileEditor() {
   // Seed form once when profile first arrives
   if (!seeded && profile) {
     setSeeded(true);
-    setDisplayName(profile.displayName ?? "");
+    // The app's field is `name`; older website accounts only have displayName.
+    setDisplayName(profile.name || profile.displayName || "");
     setBio(profile.bio ?? "");
     setCity(profile.city ?? "");
     setCountry(profile.country ?? "");
@@ -132,8 +134,13 @@ export function ProfileEditor() {
     if (!user) return;
     setSaving(true);
     try {
+      const oldName = (profile?.name || profile?.displayName || "").trim();
+      const newName = displayName.trim();
       await updateDoc(doc(db, "user", profileDocId ?? user.uid), {
-        displayName,
+        // Both fields: the app reads `name`, older website code `displayName`.
+        name: newName,
+        displayName: newName,
+        ...(oldName && newName !== oldName ? { nameHistory: arrayUnion({ value: oldName, changedAt: Timestamp.now() }) } : {}),
         bio,
         city,
         country,
@@ -446,6 +453,15 @@ export function ProfileEditor() {
         {/* Basics */}
         <TabsContent value="basics" className="space-y-5">
           <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
+            {user && (
+              <ProfilePhoto
+                key={((profile as { imageUrl?: string } | null)?.imageUrl) ?? ""}
+                uid={user.uid}
+                profileDocId={profileDocId ?? user.uid}
+                imageUrl={((profile as { imageUrl?: string } | null)?.imageUrl) ?? ""}
+                name={displayName}
+              />
+            )}
             <div>
               <Label className="text-sm font-medium mb-1.5 block">Display name</Label>
               <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your name" />
