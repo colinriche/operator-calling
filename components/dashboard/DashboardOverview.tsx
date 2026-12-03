@@ -12,12 +12,11 @@ export function DashboardOverview() {
   const { user, profile } = useAuth();
   const { loading, stats, upcomingCalls, notifications } = useDashboardData();
   const location = [profile?.city, profile?.country].filter(Boolean).join(", ");
+  // The app's `name` first (what the app shows); empty values are skipped.
   const firstName =
-    profile?.displayName?.split(" ")[0] ??
-    profile?.name?.split(" ")[0] ??
-    profile?.username?.split(" ")[0] ??
-    user?.displayName?.split(" ")[0] ??
-    "there";
+    [profile?.name, profile?.displayName, profile?.username, user?.displayName]
+      .map((v) => v?.trim().split(" ")[0])
+      .find(Boolean) ?? "there";
   const recentNotifications = notifications.slice(0, 4);
   const statCards = [
     { icon: Phone, label: "Calls this week", value: stats.callsThisWeek.toString() },

@@ -92,6 +92,14 @@ export function ProfileEditor() {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }
 
+  // A link to #delete-account (Settings > Delete) arrives before the section is
+  // drawn, so the browser cannot scroll to it: do it once the profile is in.
+  const profileReady = !!profile;
+  useEffect(() => {
+    if (!profileReady || typeof window === "undefined" || window.location.hash !== "#delete-account") return;
+    document.getElementById("delete-account")?.scrollIntoView({ block: "start" });
+  }, [profileReady]);
+
   // Seed form once when profile first arrives
   if (!seeded && profile) {
     setSeeded(true);
@@ -677,7 +685,7 @@ export function ProfileEditor() {
         </Button>
       </div>
 
-      <div className="mt-8 rounded-2xl border border-destructive/30 bg-destructive/5 p-5">
+      <div id="delete-account" className="mt-8 scroll-mt-6 rounded-2xl border border-destructive/30 bg-destructive/5 p-5">
         <h2 className="text-sm font-semibold text-destructive">Delete account</h2>
         <p className="mt-1 text-xs text-muted-foreground">{DELETION_NOTICE}</p>
 

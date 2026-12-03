@@ -14,6 +14,8 @@ export function proxy(request: NextRequest) {
   if (isProtected && !sessionCookie) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
+    // Only `next`: the page's own query travels inside it, not beside it.
+    url.search = "";
     url.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(url);
   }

@@ -43,11 +43,23 @@ export function sanitizeMethod(value: string | undefined): "email" | "phone" {
   return value === "phone" ? "phone" : "email";
 }
 
+/**
+ * A `next` that can only be a page on this site. Browsers read `/\host` as
+ * `//host` and drop tabs and newlines from URLs, so a plain "starts with one
+ * slash" check let `/\evil.example` through: after a real sign-in the user
+ * was sent to another site. The path is resolved against a placeholder origin
+ * and kept only if it stays there.
+ */
 export function sanitizeNextPath(value: string | undefined, fallback = "/dashboard"): string {
   if (!value) return fallback;
   const next = value.trim();
-  if (!next.startsWith("/")) return fallback;
-  if (next.startsWith("//")) return fallback;
-  if (next.includes("://")) return fallback;
-  return next;
+  if (!next.startsWith("/") || /[\\\u0000-\u001f\u007f]/.test(next)) return fallback;
+  const base = "http://next.invalid";
+  try {
+    const url = new URL(next, base);
+    if (url.origin !== base) return fallback;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return fallback;
+  }
 }
