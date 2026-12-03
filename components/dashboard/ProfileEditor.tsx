@@ -612,20 +612,15 @@ export function ProfileEditor() {
 
         {/* Privacy */}
         <TabsContent value="privacy" className="space-y-4">
-          <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
-            {[
-              { label: "Show online status", desc: "Let contacts see when you're available.", checked: showOnline, onCheckedChange: setShowOnline },
-              // "Allow group discovery" (privacy.allowGroupDiscovery) is hidden until the app
-              // and the public group browser honour it; saving keeps the stored value.
-            ].map((item) => (
-              <div key={item.label} className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium text-foreground">{item.label}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{item.desc}</p>
-                </div>
-                <Switch checked={item.checked} onCheckedChange={item.onCheckedChange} />
-              </div>
-            ))}
+          {/* No switches here until the app obeys them: "Show online status"
+              (privacy.showOnlineStatus), "Allow group discovery" and "Allow matched calls
+              with strangers" were saved but nothing in the app or the functions read them.
+              Saving the profile keeps their stored values. */}
+          <div className="bg-card rounded-2xl p-6 border border-border/60">
+            <p className="text-sm font-medium text-foreground">Blocking and reporting</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Block or report someone from their card in the Operator app.
+            </p>
           </div>
         </TabsContent>
 

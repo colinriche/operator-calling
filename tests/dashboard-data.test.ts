@@ -22,6 +22,11 @@ describe("calls from the app's callHistory", () => {
     expect(v[0].durationMinutes).toBeCloseTo(125 / 60);
   });
 
+  it("a group call the app logged (no peer) is a Group call", () => {
+    const v = callsFromHistory("me", [{ id: "g", data: { callId: "g1", participants: ["me", ""], callerId: "", callerName: "Group Call", calleeName: "Me", status: "completed", duration: 90 } }]);
+    expect(v[0]).toMatchObject({ name: "Group call", type: "Group", status: "completed" });
+  });
+
   it("unanswered: missed when they called, cancelled when I called", () => {
     const incoming = callsFromHistory("me", [{ id: "x", data: { callId: "c2", callerId: "bo", callerName: "Bo", calleeName: "Me", status: "missed", duration: 0 } }]);
     const outgoing = callsFromHistory("me", [{ id: "y", data: { callId: "c3", callerId: "me", callerName: "Me", calleeName: "Bo", status: "cancelled", duration: 0 } }]);

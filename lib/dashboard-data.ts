@@ -90,7 +90,10 @@ export function callsFromHistory(uid: string, rows: Row[]): DashboardCallView[] 
   for (const [callId, group] of byCall) {
     const d = group[0].data;
     const outgoing = d.callerId === uid;
-    const name = str(outgoing ? d.calleeName : d.callerName) || "Contact";
+    // The app logs a group call with no peer: participants [me, ""] and the other
+    // side named "Group Call". It is a group call, not a missed call from a contact.
+    const isGroup = Array.isArray(d.participants) && (d.participants as unknown[]).some((p) => p === "");
+    const name = isGroup ? "Group call" : str(outgoing ? d.calleeName : d.callerName) || "Contact";
     const startedAt = group.map((r) => toDate(r.data.startedAt)).find(Boolean) ?? new Date(0);
     const connected = group.some((r) => r.data.status === "completed");
     const seconds = Math.max(0, ...group.map((r) => num(r.data.duration) ?? 0));
@@ -100,7 +103,7 @@ export function callsFromHistory(uid: string, rows: Row[]): DashboardCallView[] 
       dateLabel: formatCallDate(startedAt),
       durationLabel: connected && seconds > 0 ? formatDuration(seconds) : null,
       durationMinutes: connected ? seconds / 60 : null,
-      type: "Call",
+      type: isGroup ? "Group" : "Call",
       status: connected ? "completed" : outgoing ? "cancelled" : "missed",
       sortAt: startedAt,
     });
