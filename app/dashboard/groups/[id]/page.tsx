@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import {
   Users, Calendar, Settings, Shield, ArrowLeft,
   UserPlus, Loader2, Crown, Trash2, MoreHorizontal,
-  Clock, Video, Mic, X, ChevronRight, Lock, Unlock,
+  Video, Mic, X, ChevronRight, Lock, Unlock,
   Phone, QrCode, Copy, Share2, RefreshCcw, Download, Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -318,14 +318,11 @@ export default function GroupDetailPage({ params }: { params: Promise<{ id: stri
       </div>
 
       {/* Stats row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
+      <div className="grid grid-cols-3 gap-3 mb-8">
         {[
           { label: "Members", value: group.memberCount, icon: Users },
           { label: "Pending invites", value: pendingInvites.length, icon: UserPlus },
           { label: "Upcoming calls", value: schedules.length, icon: Calendar },
-          { label: "Call window", value: group.scheduleSettings?.allowedHours
-              ? `${group.scheduleSettings.allowedHours.start}-${group.scheduleSettings.allowedHours.end}`
-              : "Any time", icon: Clock },
         ].map(({ label, value, icon: Icon }) => (
           <div key={label} className="bg-card rounded-2xl p-4 border border-border/60">
             <div className="flex items-center gap-2 mb-1.5">
@@ -1171,23 +1168,8 @@ function SettingsCard({
   const [name, setName] = useState(group.name);
   const [description, setDescription] = useState(group.description);
   const [isPrivate, setIsPrivate] = useState(group.isPrivate);
-  const [allowMemberCalls, setAllowMemberCalls] = useState(group.allowMemberCalls);
-  const [windowStart, setWindowStart] = useState(group.scheduleSettings?.allowedHours.start ?? "07:00");
-  const [windowEnd, setWindowEnd] = useState(group.scheduleSettings?.allowedHours.end ?? "22:00");
-  const [allowedDays, setAllowedDays] = useState<number[]>(
-    group.scheduleSettings?.allowedDays ?? [1, 2, 3, 4, 5]
-  );
-  const [maxCalls, setMaxCalls] = useState(
-    String(group.scheduleSettings?.maxCallsPerDay ?? 3)
-  );
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-
-  const DAY_LABELS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-
-  function toggleDay(d: number) {
-    setAllowedDays((prev) => prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort());
-  }
 
   async function handleSave() {
     if (!name.trim()) { toast.error("Name cannot be empty."); return; }
@@ -1199,16 +1181,10 @@ function SettingsCard({
           name: name.trim(),
           description: description.trim(),
           isPrivate,
-          allowMemberCalls,
-          scheduleSettings: {
-            allowedDays,
-            allowedHours: { start: windowStart, end: windowEnd },
-            maxCallsPerDay: parseInt(maxCalls, 10) || 3,
-          },
         }),
       });
       toast.success("Settings saved.");
-      onSaved({ name: name.trim(), description: description.trim(), isPrivate, allowMemberCalls });
+      onSaved({ name: name.trim(), description: description.trim(), isPrivate });
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to save.");
     } finally {
@@ -1254,13 +1230,6 @@ function SettingsCard({
             value: isPrivate,
             set: setIsPrivate,
           },
-          {
-            key: "allowMemberCalls",
-            label: "Allow member-to-member calls",
-            desc: "Members can call each other outside scheduled windows.",
-            value: allowMemberCalls,
-            set: setAllowMemberCalls,
-          },
         ].map((item) => (
           <div key={item.key} className="flex items-start justify-between gap-4 pt-2 border-t border-border">
             <div>
@@ -1276,66 +1245,8 @@ function SettingsCard({
         ))}
       </div>
 
-      <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
-        <h2 className="font-semibold text-foreground">Call window</h2>
-        <p className="text-xs text-muted-foreground -mt-2">
-          Controls when the app&apos;s pairing algorithm schedules calls for this group.
-        </p>
-
-        <div>
-          <Label className="text-xs text-muted-foreground mb-2 block">Allowed days</Label>
-          <div className="flex gap-1.5">
-            {DAY_LABELS.map((label, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => isCreator && toggleDay(i)}
-                className={`w-9 h-9 rounded-lg text-xs font-medium border transition-colors ${
-                  allowedDays.includes(i)
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border text-muted-foreground hover:border-foreground"
-                } ${!isCreator ? "opacity-60 cursor-default" : "cursor-pointer"}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <Label className="text-xs text-muted-foreground mb-1 block">Window start</Label>
-            <Input
-              type="time"
-              value={windowStart}
-              onChange={(e) => setWindowStart(e.target.value)}
-              disabled={!isCreator}
-            />
-          </div>
-          <div>
-            <Label className="text-xs text-muted-foreground mb-1 block">Window end</Label>
-            <Input
-              type="time"
-              value={windowEnd}
-              onChange={(e) => setWindowEnd(e.target.value)}
-              disabled={!isCreator}
-            />
-          </div>
-        </div>
-
-        <div>
-          <Label className="text-xs text-muted-foreground mb-1 block">Max calls per member per day</Label>
-          <Input
-            type="number"
-            min="1"
-            max="20"
-            value={maxCalls}
-            onChange={(e) => setMaxCalls(e.target.value)}
-            disabled={!isCreator}
-            className="w-24"
-          />
-        </div>
-      </div>
+      {/* "Allow member-to-member calls" and the call window (days, hours, max calls a
+          day) were here: nothing in the app or its pairing reads them. Stored values stay. */}
 
       {isCreator && (
         <>

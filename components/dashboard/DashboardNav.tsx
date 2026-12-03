@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "firebase/auth";
 import { markSignedOut } from "@/lib/session-cookie";
 import { auth } from "@/lib/firebase";
-import { Phone, LayoutDashboard, User, Users, Bell, Settings, LogOut, Calendar, PhoneCall, Lock, Megaphone, Shield, Menu } from "lucide-react";
+import { Phone, LayoutDashboard, User, Users, Bell, Settings, LogOut, PhoneCall, Lock, Megaphone, Shield, Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -16,7 +16,6 @@ import { useAdminRole } from "@/hooks/useAdminRole";
 const navItems = [
   { href: "/dashboard", icon: LayoutDashboard, label: "Overview", gated: false },
   { href: "/dashboard/calls", icon: PhoneCall, label: "Calls", gated: true },
-  { href: "/dashboard/schedule", icon: Calendar, label: "Schedule", gated: true },
   { href: "/dashboard/groups", icon: Users, label: "Groups", gated: true },
   { href: "/dashboard/notifications", icon: Bell, label: "Notifications", gated: false },
   { href: "/dashboard/profile", icon: User, label: "Profile", gated: false },

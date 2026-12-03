@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { getAdminServices, verifyAuth } from "@/lib/firebase-admin";
+import { canManageGroup } from "@/lib/group-admin";
 
 type Params = { params: Promise<{ id: string }> };
 
-// POST /api/groups/[id]/members - invite a user by username (creator only)
+// POST /api/groups/[id]/members - invite a user by username (the group's managers:
+// creator, admins, moderators; the same people Group Admin is for)
 export async function POST(req: NextRequest, { params }: Params) {
   const uid = await verifyAuth(req.headers.get("authorization") ?? "");
   if (!uid) return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
@@ -14,7 +16,8 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   const groupSnap = await db.collection("groups").doc(id).get();
   if (!groupSnap.exists) return NextResponse.json({ error: "Group not found" }, { status: 404 });
-  if (groupSnap.data()!.createdBy !== uid) {
+  const groupData = groupSnap.data()!;
+  if (groupData.createdBy !== uid && !canManageGroup(uid, groupData)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -37,7 +40,8 @@ export async function POST(req: NextRequest, { params }: Params) {
   const inviteeDoc = userQuery.docs[0];
   const inviteeId = inviteeDoc.id;
   const inviteeData = inviteeDoc.data();
-  const inviteeName = inviteeData.displayName ?? inviteeData.name ?? username;
+  // `||`, not `??`: an empty display name must fall through to the real name.
+  const inviteeName = String(inviteeData.displayName || inviteeData.name || username);
 
   // Check not already a member
   const memberIds: string[] = groupSnap.data()!.memberIds ?? [];
