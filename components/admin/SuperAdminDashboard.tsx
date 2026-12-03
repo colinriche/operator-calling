@@ -75,6 +75,7 @@ export function SuperAdminDashboard() {
   const [archives, setArchives] = useState<ArchiveRow[]>([]);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [purgingArchiveId, setPurgingArchiveId] = useState<string | null>(null);
+  const [restoringArchiveId, setRestoringArchiveId] = useState<string | null>(null);
   const [loadingArchives, setLoadingArchives] = useState(false);
   const [groupsCount, setGroupsCount] = useState(0);
   const [callsToday, setCallsToday] = useState(0);
@@ -247,6 +248,28 @@ export function SuperAdminDashboard() {
       );
     } finally {
       setDeletingUserId(null);
+    }
+  }
+
+  async function restoreArchive(archive: ArchiveRow) {
+    if (!user || !isSuperAdmin) return;
+    if (!window.confirm(`Restore ${archive.displayName}'s account? Their profile, contacts and groups come back; they sign in again with the same phone number.`)) return;
+    try {
+      setRestoringArchiveId(archive.id);
+      const token = await user.getIdToken();
+      const res = await fetch("/api/admin/archive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ archiveId: archive.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Failed to restore");
+      toast.success(`${archive.displayName}'s account restored.`);
+      await loadArchives();
+    } catch (error) {
+      toast.error(`Failed to restore: ${error instanceof Error ? error.message : "Unknown error"}`);
+    } finally {
+      setRestoringArchiveId(null);
     }
   }
 
@@ -584,6 +607,19 @@ export function SuperAdminDashboard() {
                     <p className="text-xs text-muted-foreground">
                       {archive.matchedDocumentCount} docs captured
                     </p>
+                    {isSuperAdmin && archive.status === "completed" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={restoringArchiveId === archive.id}
+                        className="mt-3 mr-2 h-7"
+                        onClick={() => {
+                          void restoreArchive(archive);
+                        }}
+                      >
+                        {restoringArchiveId === archive.id ? "Restoring..." : "Restore account"}
+                      </Button>
+                    )}
                     {canPermanentlyDeleteArchives && (
                       <Button
                         size="sm"

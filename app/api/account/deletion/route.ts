@@ -93,6 +93,7 @@ export async function POST(req: NextRequest) {
       if (current?.status !== "pending") {
         const r = await callAccountFunction(token, {
           action: "requestAccountDeletion",
+          source: "website",
           ...(reason ? { reason } : {}),
         });
         if (!r.ok) return NextResponse.json({ error: r.error ?? "Could not request deletion." }, { status: r.status });
