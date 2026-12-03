@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { auth } from "@/lib/firebase";
+import { recall, remember } from "@/lib/page-cache";
 import {
   Timestamp,
   arrayRemove,
@@ -66,6 +68,27 @@ interface PendingInviteRow {
   label: string;
   sentAt: Date | null;
 }
+
+interface GroupSettings {
+  name: string;
+  description: string;
+  isPrivate: boolean;
+  requiresApproval: boolean;
+  interests: string[];
+}
+
+/** What Group Admin last showed, kept for the tab (lib/page-cache.ts). */
+interface GroupAdminSnapshot {
+  groupId: string | null;
+  noGroup: boolean;
+  settings: GroupSettings;
+  members: MemberRow[];
+  pendingInvites: PendingInviteRow[];
+  callsThisMonth: number | null;
+  openReports: number;
+  bannedMembers: number;
+}
+const GROUP_ADMIN_KEY = "group-admin";
 
 interface AppUser {
   uid: string;
@@ -138,19 +161,29 @@ function formatRelativeDate(date: Date | null): string {
 
 export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: string }) {
   const { user } = useAuth();
+  // Back on a Group Admin page (Members, Moderation, Schedules, Settings each
+  // mount this): start from what it last showed and refresh quietly.
+  const [start] = useState(() =>
+    recall<GroupAdminSnapshot>(typeof window !== "undefined" ? auth.currentUser?.uid : null, GROUP_ADMIN_KEY)
+  );
+  // The settings as last loaded or saved; unsaved edits are never remembered.
+  const savedSettings = useRef<GroupSettings | null>(start?.settings ?? null);
 
   // ── Members / Settings tab state (real Firestore data) ───────────────────
   const [inviteUsername, setInviteUsername] = useState("");
   const [inviting, setInviting] = useState(false);
-  const [groupName, setGroupName] = useState("Your group");
-  const [groupDescription, setGroupDescription] = useState("");
-  const [groupPrivate, setGroupPrivate] = useState(false);
-  const [requiresApproval, setRequiresApproval] = useState(false);
-  const [groupInterests, setGroupInterests] = useState<string[]>([]);
+  const [groupName, setGroupName] = useState(start?.settings.name ?? "Your group");
+  const [groupDescription, setGroupDescription] = useState(start?.settings.description ?? "");
+  const [groupPrivate, setGroupPrivate] = useState(start?.settings.isPrivate ?? false);
+  const [requiresApproval, setRequiresApproval] = useState(start?.settings.requiresApproval ?? false);
+  const [groupInterests, setGroupInterests] = useState<string[]>(start?.settings.interests ?? []);
+  // The form as it is now, for the quiet refresh: it must not overwrite edits.
+  const form = useRef<GroupSettings>({ name: "", description: "", isPrivate: false, requiresApproval: false, interests: [] });
+  form.current = { name: groupName, description: groupDescription, isPrivate: groupPrivate, requiresApproval, interests: groupInterests };
 
-  const [loading, setLoading] = useState(true);
-  const [groupId, setGroupId] = useState<string | null>(null);
-  const [noGroup, setNoGroup] = useState(false);
+  const [loading, setLoading] = useState(!start);
+  const [groupId, setGroupId] = useState<string | null>(start?.groupId ?? null);
+  const [noGroup, setNoGroup] = useState(start?.noGroup ?? false);
   const { isAdmin, loading: adminLoading } = useAdminRole();
   const router = useRouter();
 
@@ -159,11 +192,20 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
   useEffect(() => {
     if (noGroup && !adminLoading && !isAdmin) router.replace("/dashboard");
   }, [noGroup, adminLoading, isAdmin, router]);
-  const [members, setMembers] = useState<MemberRow[]>([]);
-  const [pendingInvites, setPendingInvites] = useState<PendingInviteRow[]>([]);
-  const [callsThisMonth, setCallsThisMonth] = useState<number | null>(null);
-  const [openReports, setOpenReports] = useState(0);
-  const [bannedMembers, setBannedMembers] = useState(0);
+  const [members, setMembers] = useState<MemberRow[]>(start?.members ?? []);
+  const [pendingInvites, setPendingInvites] = useState<PendingInviteRow[]>(start?.pendingInvites ?? []);
+  const [callsThisMonth, setCallsThisMonth] = useState<number | null>(start?.callsThisMonth ?? null);
+  const [openReports, setOpenReports] = useState(start?.openReports ?? 0);
+  const [bannedMembers, setBannedMembers] = useState(start?.bannedMembers ?? 0);
+
+  // Keep the remembered copy in step with what this page shows (role changes,
+  // removals and invites included), so coming back never shows older data.
+  useEffect(() => {
+    if (!user || loading || !savedSettings.current) return;
+    remember<GroupAdminSnapshot>(user.uid, GROUP_ADMIN_KEY, {
+      groupId, noGroup, settings: savedSettings.current, members, pendingInvites, callsThisMonth, openReports, bannedMembers,
+    });
+  }, [user, loading, groupId, noGroup, members, pendingInvites, callsThisMonth, openReports, bannedMembers]);
 
   const stats = useMemo(
     () => [
@@ -198,7 +240,8 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         return;
       }
 
-      setLoading(true);
+      const shown = recall<GroupAdminSnapshot>(user.uid, GROUP_ADMIN_KEY);
+      if (!shown) setLoading(true);
       try {
         // Groups this person is in (the app and the website both keep memberIds),
         // plus any memberships records, which only add a role for older website groups.
@@ -226,6 +269,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         const picked = pickManagedGroup(user.uid, groups, myMemberships);
         if (!picked) {
           if (!cancelled) {
+            savedSettings.current = { name: "", description: "", isPrivate: false, requiresApproval: false, interests: [] };
             setLoading(false);
             setGroupId(null);
             setNoGroup(true);
@@ -307,11 +351,23 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
 
         setGroupId(selectedGroupId);
         setNoGroup(false);
-        setGroupName(toStringOrFallback(groupData.name, "Your group"));
-        setGroupDescription(toStringOrFallback(groupData.description, ""));
-        setGroupPrivate(Boolean(groupData.isPrivate));
-        setRequiresApproval(groupData.requiresApproval === true);
-        setGroupInterests(normalizeInterests(groupData.interests));
+        const loaded: GroupSettings = {
+          name: toStringOrFallback(groupData.name, "Your group"),
+          description: toStringOrFallback(groupData.description, ""),
+          isPrivate: Boolean(groupData.isPrivate),
+          requiresApproval: groupData.requiresApproval === true,
+          interests: normalizeInterests(groupData.interests),
+        };
+        // A quiet refresh leaves the form alone if someone has started editing it.
+        const editing = shown && JSON.stringify(form.current) !== JSON.stringify(shown.settings);
+        savedSettings.current = loaded;
+        if (!editing || shown?.groupId !== selectedGroupId) {
+          setGroupName(loaded.name);
+          setGroupDescription(loaded.description);
+          setGroupPrivate(loaded.isPrivate);
+          setRequiresApproval(loaded.requiresApproval);
+          setGroupInterests(loaded.interests);
+        }
 
         setMembers(rows.sort((a, b) => a.name.localeCompare(b.name)));
         setPendingInvites(inviteRows);
@@ -334,7 +390,7 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
 
         setBannedMembers(rows.filter((member) => member.status === "banned").length);
 
-        if (blockedCollections.length > 0) {
+        if (blockedCollections.length > 0 && !shown) {
           toast.warning(`Some admin sections are limited by Firestore rules: ${blockedCollections.join(", ")}`);
         }
       } catch (error) {
@@ -486,6 +542,18 @@ export function GroupAdminDashboard({ defaultTab = "members" }: { defaultTab?: s
         requiresApproval: !groupPrivate && requiresApproval,
         interests: normalizeInterests(groupInterests),
       });
+      savedSettings.current = {
+        name: groupName,
+        description: groupDescription,
+        isPrivate: groupPrivate,
+        requiresApproval: !groupPrivate && requiresApproval,
+        interests: normalizeInterests(groupInterests),
+      };
+      if (user) {
+        remember<GroupAdminSnapshot>(user.uid, GROUP_ADMIN_KEY, {
+          groupId, noGroup, settings: savedSettings.current, members, pendingInvites, callsThisMonth, openReports, bannedMembers,
+        });
+      }
       toast.success("Group settings saved");
     } catch (error) {
       toast.error(`Failed saving group settings: ${error instanceof Error ? error.message : "Unknown error"}`);

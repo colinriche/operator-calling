@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { collection, getDocs, limit, orderBy, query, where, type Query } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
+import { recall, remember } from "@/lib/page-cache";
 import { useAuth } from "@/hooks/useAuth";
 import {
   callsFromCallbacks,
@@ -59,15 +60,22 @@ async function rows(q: Query, failures: string[], name: string): Promise<Row[]> 
   }
 }
 
+const CACHE_KEY = "dashboard-data";
+
 export function useDashboardData(): DashboardDataState {
   const { user, loading: authLoading } = useAuth();
-  const [state, setState] = useState<DashboardDataState>(INITIAL_STATE);
+  // Back on a dashboard page: show what it last showed, then refresh quietly.
+  const [state, setState] = useState<DashboardDataState>(
+    () => recall<DashboardDataState>(typeof window !== "undefined" ? auth.currentUser?.uid : null, CACHE_KEY) ?? INITIAL_STATE
+  );
 
   useEffect(() => {
     let cancelled = false;
 
     async function load(uid: string) {
-      setState((prev) => ({ ...prev, loading: true, error: null }));
+      const shown = recall<DashboardDataState>(uid, CACHE_KEY);
+      if (shown) setState(shown);
+      else setState((prev) => ({ ...prev, loading: true, error: null }));
       const failures: string[] = [];
       const [history, groupCalls, callbacks, requests, invites, groups] = await Promise.all([
         rows(
@@ -103,7 +111,7 @@ export function useDashboardData(): DashboardDataState {
         .slice(0, 6);
       const groupViews = groupsFrom(uid, groups);
 
-      setState({
+      const next: DashboardDataState = {
         loading: false,
         error: failures.length === 6 ? "Couldn't load your dashboard. Try again shortly." : null,
         stats: statsFrom(allCalls, groupViews, now),
@@ -111,11 +119,15 @@ export function useDashboardData(): DashboardDataState {
         allCalls,
         notifications: notificationsFrom(requests, invites, callbacks, now.getTime()),
         groups: groupViews,
-      });
+      };
+      // A refresh where every source failed keeps what was already showing.
+      if (shown && next.error) return;
+      remember(uid, CACHE_KEY, next);
+      setState(next);
     }
 
     if (authLoading) {
-      setState((prev) => ({ ...prev, loading: true, error: null }));
+      setState((prev) => (prev === INITIAL_STATE || prev.loading ? { ...prev, loading: true, error: null } : prev));
       return () => { cancelled = true; };
     }
     if (!user) {
