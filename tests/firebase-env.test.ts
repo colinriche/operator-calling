@@ -65,8 +65,15 @@ describe("explicit dev switch", () => {
     expect(firebaseProjectId()).toBe("webrtc-clone-dc88c");
   });
 
+  it("allows dev on a Vercel preview, never on Vercel production", () => {
+    expect(selectedProject("dev", "production", "preview")).toBe("dev");
+    expect(() => selectedProject("dev", "production", "production")).toThrow(/production uses operator-calling/);
+    expect(() => selectedProject("dev", "development", "production")).toThrow(/production uses operator-calling/);
+    expect(selectedProject(undefined, "production", "preview")).toBe("prod");
+  });
+
   it("refuses dev in a production build", () => {
-    expect(() => selectedProject("dev", "production")).toThrow(/local development only/);
+    expect(() => selectedProject("dev", "production")).toThrow(/production uses operator-calling/);
   });
 
   it("refuses anything else instead of falling back", () => {
