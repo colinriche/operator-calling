@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { normalizeInterests } from "@/lib/group-interests";
 import { FieldValue } from "firebase-admin/firestore";
 import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { getAdminServices, verifyAuth } from "@/lib/firebase-admin";
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
   const VALID_TYPES = ["general", "family", "work", "sport", "social", "college"] as const;
   type GroupType = (typeof VALID_TYPES)[number];
 
-  let body: { name?: string; description?: string; isPrivate?: boolean; type?: string };
+  let body: { name?: string; description?: string; isPrivate?: boolean; type?: string; interests?: unknown; requiresApproval?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -111,6 +112,9 @@ export async function POST(req: NextRequest) {
       },
     },
     tags: [],
+    interests: normalizeInterests(body.interests),
+    // Public groups only: joining from Browse groups files a join request.
+    requiresApproval: body.isPrivate === false && body.requiresApproval === true,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });

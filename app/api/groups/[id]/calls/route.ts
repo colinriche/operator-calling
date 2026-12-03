@@ -50,6 +50,10 @@ export async function GET(req: NextRequest, { params }: Params) {
 
     const callsEnabled = group.callsEnabled === true;
     return NextResponse.json({
+      // The switch only drives groups created from waitlist demand (they are
+      // written with callsEnabled). App-made groups have no such field and their
+      // calls never consult it, so the page hides the switch for them.
+      applies: typeof group.callsEnabled === "boolean",
       callsEnabled,
       callsPausedReason: callsEnabled ? null : (group.callsPausedReason ?? null),
       groupAdminId: group.groupAdminId ?? null,

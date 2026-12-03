@@ -3,20 +3,21 @@ import {
   adminCredentials,
   firebaseClientConfig,
   firebaseProjectId,
+  selectedProject,
   CLIENT_EMAIL_VAR,
   PRIVATE_KEY_VAR,
+  PROJECT_SWITCH_VAR,
 } from "../lib/firebase-env";
 
-// The project is a constant now, so most of what this file used to cover -
-// selecting between projects, rejecting stale NEXT_PUBLIC_* values, refusing a
-// partial custom config, preferring one credential name over another - no longer
-// exists to be tested. What remains is that the one config is internally
-// consistent and that credentials come from exactly two variables.
+// The project is operator-calling unless NEXT_PUBLIC_OPERATOR_WEB_PROJECT is
+// exactly "dev" outside a production build (local testing with the app's dev
+// project). The old selectors stay inert; credentials come from two variables.
 
 const CREDENTIAL_VARS = [CLIENT_EMAIL_VAR, PRIVATE_KEY_VAR];
 
 afterEach(() => {
   for (const key of CREDENTIAL_VARS) delete process.env[key];
+  delete process.env[PROJECT_SWITCH_VAR];
 });
 
 describe("client config", () => {
@@ -24,7 +25,8 @@ describe("client config", () => {
     expect(firebaseProjectId()).toBe("operator-calling");
   });
 
-  it("is internally consistent - every field names the same project", () => {
+  it.each(["prod", "dev"])("is internally consistent - every field names the same project (%s)", (which) => {
+    if (which === "dev") process.env[PROJECT_SWITCH_VAR] = "dev";
     const cfg = firebaseClientConfig();
     const projectId = cfg.projectId;
     expect(cfg.authDomain).toBe(`${projectId}.firebaseapp.com`);
@@ -34,9 +36,9 @@ describe("client config", () => {
     expect(cfg.apiKey).toBeTruthy();
   });
 
-  it("cannot be steered by the environment", () => {
-    // The variables that used to select a project are now inert. Anything that
-    // reintroduces a runtime switch should fail here.
+  it("cannot be steered by the old variables", () => {
+    // The variables that used to select a project are inert. Only the one
+    // explicit switch (below) chooses another project.
     process.env.NEXT_PUBLIC_FIREBASE_ENV = "dev";
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = "some-other-project";
     try {
@@ -46,6 +48,30 @@ describe("client config", () => {
       delete process.env.NEXT_PUBLIC_FIREBASE_ENV;
       delete process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
     }
+  });
+});
+
+describe("explicit dev switch", () => {
+  it("unset or prod is operator-calling", () => {
+    expect(selectedProject(undefined, "development")).toBe("prod");
+    expect(selectedProject("", "development")).toBe("prod");
+    expect(selectedProject("prod", "production")).toBe("prod");
+  });
+
+  it("dev selects the app's dev project outside production builds", () => {
+    expect(selectedProject("dev", "development")).toBe("dev");
+    expect(selectedProject("dev", "test")).toBe("dev");
+    process.env[PROJECT_SWITCH_VAR] = "dev";
+    expect(firebaseProjectId()).toBe("webrtc-clone-dc88c");
+  });
+
+  it("refuses dev in a production build", () => {
+    expect(() => selectedProject("dev", "production")).toThrow(/local development only/);
+  });
+
+  it("refuses anything else instead of falling back", () => {
+    expect(() => selectedProject("staging", "development")).toThrow(/not a project/);
+    expect(() => selectedProject("DEV", "development")).toThrow(/not a project/);
   });
 });
 

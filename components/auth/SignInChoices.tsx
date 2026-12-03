@@ -166,6 +166,9 @@ export function SignInChoices({ mode, inviteRef = "", inviteGid = "", nextPath =
     }
 
     if (!isNew) {
+      // An existing account that came from an invite link (/invite → Sign in):
+      // the invite is processed now, as it is for a new one.
+      await processInvite(user, user.phoneNumber ?? "");
       router.push(nextPath);
       return;
     }

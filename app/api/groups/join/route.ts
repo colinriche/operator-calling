@@ -79,6 +79,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, alreadyMember: true });
     }
 
+    // "Members need approval": a join request the owner approves (the app and
+    // the website's Join requests already handle them). One pending at a time.
+    if (groupData.requiresApproval === true) {
+      const existing = await db
+        .collection("group_join_requests")
+        .where("groupId", "==", groupId)
+        .where("requesterId", "==", actingUid)
+        .where("status", "==", "pending")
+        .limit(1)
+        .get();
+      if (existing.empty) {
+        await db.collection("group_join_requests").add({
+          groupId,
+          groupName: groupData.name ?? "",
+          requesterId: actingUid,
+          requesterName: displayName,
+          requesterUsername: username,
+          status: "pending",
+          createdAt: FieldValue.serverTimestamp(),
+          via: "browse",
+        });
+      }
+      return NextResponse.json({ success: true, pending: true });
+    }
+
     // Add to group
     const batch = db.batch();
     batch.update(groupRef, {

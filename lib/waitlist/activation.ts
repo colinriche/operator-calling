@@ -170,8 +170,8 @@ export async function activateCommunityGroup(
     createdAt: FieldValue.serverTimestamp(),
   });
 
-  // GroupAdminDashboard builds its member list from `memberships`, not from
-  // memberIds, so a group created without these appears empty to its admin.
+  // Members come from the group's own memberIds / members map (lib/group-admin.ts),
+  // as in the app. These records only carry a role for the Group Admin pages.
   const membershipBatch = gDb.batch();
   for (const uid of memberIds) {
     membershipBatch.set(

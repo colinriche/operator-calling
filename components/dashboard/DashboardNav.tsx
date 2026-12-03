@@ -119,9 +119,9 @@ export function DashboardNav() {
   function accountDetails() {
     if (loading || !user) return null;
     return (
-      <div className="mt-3 pt-3 border-t border-border/60 space-y-1">
+      <div data-account-details className="mt-3 pt-3 border-t border-border/60 space-y-1">
         <p className="text-sm font-semibold text-foreground truncate">
-          {profile?.displayName ?? user.displayName ?? user.email}
+          {profile?.name?.trim() || profile?.displayName?.trim() || user.displayName || user.email}
         </p>
         <p className="text-xs text-muted-foreground capitalize">
           {profile?.role ?? "user"}

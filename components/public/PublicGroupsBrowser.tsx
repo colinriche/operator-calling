@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback, createContext, useContext } from "react";
 import {
   collection,
   query,
@@ -9,7 +9,10 @@ import {
   limit,
   orderBy,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { onAuthStateChanged, type User } from "firebase/auth";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { auth, db } from "@/lib/firebase";
 import {
   Search,
   ChevronRight,
@@ -113,6 +116,7 @@ interface PublicGroup {
   memberIds?: string[];
   interests?: string[];
   tags?: string[];
+  requiresApproval?: boolean;
 }
 
 // ─── Interest validation ──────────────────────────────────────────────────────
@@ -163,6 +167,36 @@ function matchesSearch(g: PublicGroup, q: string): boolean {
   );
 }
 
+// ─── Joining ──────────────────────────────────────────────────────────────────
+
+type JoinState = "joining" | "requested";
+
+interface JoinCtx {
+  user: User | null | undefined; // undefined while auth loads
+  states: Record<string, JoinState>;
+  join: (groupId: string) => void;
+}
+const Join = createContext<JoinCtx>({ user: undefined, states: {}, join: () => {} });
+
+/** Where a signed-out visitor goes: sign in, then back here to finish joining. */
+const loginToJoin = (groupId: string) => `/login?next=${encodeURIComponent(`/groups?join=${groupId}`)}`;
+
+function JoinButton({ group }: { group: PublicGroup }) {
+  const { user, states, join } = useContext(Join);
+  const btn = cn(buttonVariants({ size: "sm" }), "gradient-gold border-0 text-primary-foreground font-semibold shrink-0");
+  if (user === null) return <Link href={loginToJoin(group.id)} className={btn}>Join</Link>;
+  if (user && group.memberIds?.includes(user.uid)) {
+    return <Link href={`/dashboard/groups/${group.id}`} className={cn(buttonVariants({ size: "sm", variant: "outline" }), "shrink-0")}>Open</Link>;
+  }
+  const st = states[group.id];
+  if (st === "requested") return <span className={cn(buttonVariants({ size: "sm", variant: "outline" }), "shrink-0 pointer-events-none")}>Requested</span>;
+  return (
+    <button type="button" className={btn} disabled={!user || st === "joining"} onClick={() => join(group.id)}>
+      {st === "joining" ? <Loader2 className="w-4 h-4 animate-spin" /> : "Join"}
+    </button>
+  );
+}
+
 // ─── GroupCard ────────────────────────────────────────────────────────────────
 
 function GroupCard({ group }: { group: PublicGroup }) {
@@ -199,21 +233,14 @@ function GroupCard({ group }: { group: PublicGroup }) {
             </span>
           )}
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Globe className="w-3 h-3" />Public
+            <Globe className="w-3 h-3" />Public{group.requiresApproval ? " · approval needed" : ""}
           </span>
         </div>
       </div>
-      <Link
-        href="/signup"
-        className={cn(buttonVariants({ size: "sm" }), "gradient-gold border-0 text-primary-foreground font-semibold shrink-0")}
-      >
-        Join
-      </Link>
+      <JoinButton group={group} />
     </div>
   );
 }
-
-// ─── NavCard ──────────────────────────────────────────────────────────────────
 
 function NavCard({ label, emoji, description, count, color, onClick }: {
   label: string; emoji?: string; description?: string; count?: number; color?: string; onClick: () => void;
@@ -405,6 +432,53 @@ function InterestsPicker({
 type Level = "categories" | "subcategories" | "divisions" | "groups";
 
 export function PublicGroupsBrowser() {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [joinStates, setJoinStates] = useState<Record<string, JoinState>>({});
+  useEffect(() => onAuthStateChanged(auth, setUser), []);
+
+  const join = useCallback(async (groupId: string) => {
+    const u = auth.currentUser;
+    if (!u) { router.push(loginToJoin(groupId)); return; }
+    setJoinStates((m) => ({ ...m, [groupId]: "joining" }));
+    try {
+      const res = await fetch("/api/groups/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await u.getIdToken()}` },
+        body: JSON.stringify({ groupId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error ?? "Couldn't join the group.");
+      if (data.pending) {
+        setJoinStates((m) => ({ ...m, [groupId]: "requested" }));
+        toast.success("Request sent. You'll be in once the group approves it.");
+      } else {
+        toast.success(data.alreadyMember ? "You're already in this group." : "You've joined the group.");
+        router.push(`/dashboard/groups/${groupId}`);
+      }
+    } catch (err) {
+      setJoinStates((m) => { const n = { ...m }; delete n[groupId]; return n; });
+      toast.error(err instanceof Error ? err.message : "Couldn't join the group.");
+    }
+  }, [router]);
+
+  // Back from signing in (/groups?join=<id>): finish the join once, and show that
+  // group's card (with "Requested" when it needs approval).
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const pendingJoin = useRef<string | null>(null);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("join");
+    if (id && /^[A-Za-z0-9_-]{1,128}$/.test(id)) pendingJoin.current = id;
+  }, []);
+  useEffect(() => {
+    const id = pendingJoin.current;
+    if (!user || !id) return;
+    pendingJoin.current = null;
+    window.history.replaceState(null, "", "/groups");
+    setFocusId(id);
+    void join(id);
+  }, [user, join]);
+
   const [level, setLevel]                     = useState<Level>("categories");
   const [selectedCategory, setSelectedCategory]       = useState<Category | null>(null);
   const [selectedSubcategory, setSelectedSubcategory] = useState<Subcategory | null>(null);
@@ -442,6 +516,7 @@ export function PublicGroupsBrowser() {
         memberIds: doc.data().memberIds ?? [],
         interests: doc.data().interests ?? [],
         tags: doc.data().tags ?? [],
+        requiresApproval: doc.data().requiresApproval === true,
       })) as PublicGroup[]
     );
 
@@ -460,6 +535,13 @@ export function PublicGroupsBrowser() {
       .catch(() => {/* Firestore unavailable - graceful empty state */})
       .finally(() => setLoading(false));
   }, [fetched]);
+
+  useEffect(() => {
+    const g = focusId ? allGroups.find((x) => x.id === focusId) : undefined;
+    if (!g) return;
+    setFocusId(null);
+    setSearch(g.name); // once, after the groups load
+  }, [focusId, allGroups]);
 
   // ── Derived: filtered groups for the current view ─────────────────────────
   const displayedGroups = (() => {
@@ -480,6 +562,8 @@ export function PublicGroupsBrowser() {
     if (search.trim()) {
       return base.filter((g) => matchesSearch(g, search.trim()));
     }
+    // An interest filter on its own lists every match (see isSearching).
+    if (selectedInterests.length > 0) return base;
 
     // Hierarchy drill-down
     if (level !== "groups") return [];
@@ -549,10 +633,13 @@ export function PublicGroupsBrowser() {
     return allGroups.filter((g) => matchesCategory(g, catId)).length;
   }
 
-  const isSearching = search.trim().length > 0;
+  // An interest filter lists matches too: groups made on the website have no
+  // subcategory, so the drill-down would only change the counts.
+  const isSearching = search.trim().length > 0 || selectedInterests.length > 0;
   const hasActiveFilters = selectedInterests.length > 0 || locationFilter.trim().length > 0;
 
   return (
+    <Join.Provider value={{ user, states: joinStates, join: (id) => { void join(id); } }}>
     <div>
       {/* ── Search + location ── */}
       <div className="flex flex-col sm:flex-row gap-3 mb-6">
@@ -711,5 +798,6 @@ export function PublicGroupsBrowser() {
         )}
       </div>
     </div>
+    </Join.Provider>
   );
 }

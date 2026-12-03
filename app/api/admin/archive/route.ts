@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { getAdminServices } from "@/lib/firebase-admin";
+import { getAdminServices, firebaseProjectId } from "@/lib/firebase-admin";
 import { deleteArchivePermanently } from "@/lib/user-archive";
 
 interface ArchiveRow {
@@ -114,6 +114,52 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("[admin/archive DELETE]", err);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
+}
+
+// POST /api/admin/archive { archiveId } - restore the account an archive holds.
+// The app's restoreUser does the work (profile back, contacts and group places
+// back, not pending deletion), run as the super admin who asked. The person's
+// sign-in account is not recreated: their next phone sign-in makes a new one,
+// and both the app and this site find the restored profile by the number.
+export async function POST(req: NextRequest) {
+  try {
+    const services = await requireArchiveAccess(req, true);
+    if (!services) {
+      return NextResponse.json({ error: "Super admin role required" }, { status: 403 });
+    }
+    let body: { archiveId?: string };
+    try {
+      body = (await req.json()) as { archiveId?: string };
+    } catch {
+      return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+    }
+    if (!body.archiveId || typeof body.archiveId !== "string") {
+      return NextResponse.json({ error: "archiveId is required" }, { status: 400 });
+    }
+    const snap = await services.db.collection("Archive").doc(body.archiveId).get();
+    if (!snap.exists) return NextResponse.json({ error: "Archive not found" }, { status: 404 });
+    const archive = snap.data() ?? {};
+    if (archive.status !== "completed") {
+      return NextResponse.json(
+        { error: `Only a completed deletion can be restored (this one is ${String(archive.status ?? "unknown")})` },
+        { status: 409 }
+      );
+    }
+    const token = (req.headers.get("authorization") ?? "").replace("Bearer ", "").trim();
+    const res = await fetch(`https://us-central1-${firebaseProjectId()}.cloudfunctions.net/sendFcmMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: "restoreUser", userId: archive.userId, archiveId: snap.id }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      return NextResponse.json({ error: data.error ?? `Restore failed (${res.status})` }, { status: 502 });
+    }
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error("[admin/archive POST]", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }

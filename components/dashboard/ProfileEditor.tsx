@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import { getIdToken } from "firebase/auth";
-import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { doc, updateDoc, serverTimestamp, arrayUnion, Timestamp } from "firebase/firestore";
+import { ProfilePhoto } from "@/components/dashboard/ProfilePhoto";
 import { db } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -91,10 +92,19 @@ export function ProfileEditor() {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }
 
+  // A link to #delete-account (Settings > Delete) arrives before the section is
+  // drawn, so the browser cannot scroll to it: do it once the profile is in.
+  const profileReady = !!profile;
+  useEffect(() => {
+    if (!profileReady || typeof window === "undefined" || window.location.hash !== "#delete-account") return;
+    document.getElementById("delete-account")?.scrollIntoView({ block: "start" });
+  }, [profileReady]);
+
   // Seed form once when profile first arrives
   if (!seeded && profile) {
     setSeeded(true);
-    setDisplayName(profile.displayName ?? "");
+    // The app's field is `name`; older website accounts only have displayName.
+    setDisplayName(profile.name || profile.displayName || "");
     setBio(profile.bio ?? "");
     setCity(profile.city ?? "");
     setCountry(profile.country ?? "");
@@ -132,8 +142,13 @@ export function ProfileEditor() {
     if (!user) return;
     setSaving(true);
     try {
+      const oldName = (profile?.name || profile?.displayName || "").trim();
+      const newName = displayName.trim();
       await updateDoc(doc(db, "user", profileDocId ?? user.uid), {
-        displayName,
+        // Both fields: the app reads `name`, older website code `displayName`.
+        name: newName,
+        displayName: newName,
+        ...(oldName && newName !== oldName ? { nameHistory: arrayUnion({ value: oldName, changedAt: Timestamp.now() }) } : {}),
         bio,
         city,
         country,
@@ -446,6 +461,15 @@ export function ProfileEditor() {
         {/* Basics */}
         <TabsContent value="basics" className="space-y-5">
           <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
+            {user && (
+              <ProfilePhoto
+                key={((profile as { imageUrl?: string } | null)?.imageUrl) ?? ""}
+                uid={user.uid}
+                profileDocId={profileDocId ?? user.uid}
+                imageUrl={((profile as { imageUrl?: string } | null)?.imageUrl) ?? ""}
+                name={displayName}
+              />
+            )}
             <div>
               <Label className="text-sm font-medium mb-1.5 block">Display name</Label>
               <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your name" />
@@ -541,13 +565,8 @@ export function ProfileEditor() {
               <p className="text-xs text-muted-foreground mt-2">The Operator will only attempt calls within this window.</p>
             </div>
 
-            <div className="flex items-start justify-between gap-4 pt-2 border-t border-border">
-              <div>
-                <p className="text-sm font-medium text-foreground">Allow matched calls with strangers</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Opt into privacy-first calls with people outside your network, matched by interest.</p>
-              </div>
-              <Switch checked={allowUnknown} onCheckedChange={setAllowUnknown} />
-            </div>
+            {/* "Allow matched calls with strangers" (callPreferences.allowUnknownCalls) is
+                hidden until the app and its pairing honour it; saving keeps the stored value. */}
 
             <div className="pt-2 border-t border-border space-y-3">
               <div>
@@ -593,19 +612,15 @@ export function ProfileEditor() {
 
         {/* Privacy */}
         <TabsContent value="privacy" className="space-y-4">
-          <div className="bg-card rounded-2xl p-6 border border-border/60 space-y-5">
-            {[
-              { label: "Show online status", desc: "Let contacts see when you're available.", checked: showOnline, onCheckedChange: setShowOnline },
-              { label: "Allow group discovery", desc: "Let people find and invite you to groups.", checked: allowDiscovery, onCheckedChange: setAllowDiscovery },
-            ].map((item) => (
-              <div key={item.label} className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium text-foreground">{item.label}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{item.desc}</p>
-                </div>
-                <Switch checked={item.checked} onCheckedChange={item.onCheckedChange} />
-              </div>
-            ))}
+          {/* No switches here until the app obeys them: "Show online status"
+              (privacy.showOnlineStatus), "Allow group discovery" and "Allow matched calls
+              with strangers" were saved but nothing in the app or the functions read them.
+              Saving the profile keeps their stored values. */}
+          <div className="bg-card rounded-2xl p-6 border border-border/60">
+            <p className="text-sm font-medium text-foreground">Blocking and reporting</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Block or report someone from their card in the Operator app.
+            </p>
           </div>
         </TabsContent>
 
@@ -665,7 +680,7 @@ export function ProfileEditor() {
         </Button>
       </div>
 
-      <div className="mt-8 rounded-2xl border border-destructive/30 bg-destructive/5 p-5">
+      <div id="delete-account" className="mt-8 scroll-mt-6 rounded-2xl border border-destructive/30 bg-destructive/5 p-5">
         <h2 className="text-sm font-semibold text-destructive">Delete account</h2>
         <p className="mt-1 text-xs text-muted-foreground">{DELETION_NOTICE}</p>
 

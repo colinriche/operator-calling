@@ -48,9 +48,48 @@ const CLIENT_CONFIG: FirebaseClientConfig = {
   measurementId: "G-WPD40NB0LG",
 };
 
+// ─── The one explicit exception: local testing against the app's dev project ──
+//
+// The mobile app's dev flavour uses `webrtc-clone-dc88c`. Testing the website
+// and the app together (shared users, groups, invites, scheduled calls) needs
+// the website on that same project, on a developer's machine. It is chosen only
+// by NEXT_PUBLIC_OPERATOR_WEB_PROJECT=dev, exactly, and only outside production
+// builds: `next build` / Vercel refuse it, and any other value is an error
+// rather than a silent fallback. Unset (or "prod") is operator-calling, as before.
+// The browser and the server read the same NEXT_PUBLIC_ variable, so they always
+// agree on the project. Server credentials must then be a dev service account.
+
+export const PROJECT_SWITCH_VAR = "NEXT_PUBLIC_OPERATOR_WEB_PROJECT";
+
+// `firebase apps:sdkconfig WEB` on webrtc-clone-dc88c (the app's dev project).
+const DEV_CLIENT_CONFIG: FirebaseClientConfig = {
+  apiKey: "AIzaSyBD27la_D0uLOYmat3UxjmGxt2jlUqS0-I",
+  authDomain: "webrtc-clone-dc88c.firebaseapp.com",
+  projectId: "webrtc-clone-dc88c",
+  storageBucket: "webrtc-clone-dc88c.firebasestorage.app",
+  messagingSenderId: "814468863288",
+  appId: "1:814468863288:web:d615ec71bf63bffa8a9dcd",
+};
+
+/** Which project the switch names. Throws on anything but unset/"prod"/"dev". */
+export function selectedProject(
+  value: string | undefined = process.env.NEXT_PUBLIC_OPERATOR_WEB_PROJECT,
+  nodeEnv: string | undefined = process.env.NODE_ENV
+): "prod" | "dev" {
+  const v = (value ?? "").trim();
+  if (v === "" || v === "prod") return "prod";
+  if (v !== "dev") {
+    throw new Error(`[firebase-env] ${PROJECT_SWITCH_VAR}="${v}" is not a project; use "dev" or leave it unset.`);
+  }
+  if (nodeEnv === "production") {
+    throw new Error(`[firebase-env] ${PROJECT_SWITCH_VAR}=dev is for local development only; production builds use operator-calling.`);
+  }
+  return "dev";
+}
+
 /** The web config, identical on server and client. */
 export function firebaseClientConfig(): FirebaseClientConfig {
-  return CLIENT_CONFIG;
+  return selectedProject() === "dev" ? DEV_CLIENT_CONFIG : CLIENT_CONFIG;
 }
 
 /**
@@ -59,7 +98,7 @@ export function firebaseClientConfig(): FirebaseClientConfig {
  * `groupProject` field) must derive it from here.
  */
 export function firebaseProjectId(): string {
-  return CLIENT_CONFIG.projectId;
+  return firebaseClientConfig().projectId;
 }
 
 // ─── Server credentials ──────────────────────────────────────────────────────
@@ -74,7 +113,8 @@ export interface AdminCredentials {
 }
 
 /**
- * The service-account credentials, which must belong to `operator-calling`.
+ * The service-account credentials, which must belong to `firebaseProjectId()`
+ * (`operator-calling`, or the dev project when the switch above selects it).
  *
  * Read on each call rather than at module scope: these are server-only, so
  * unlike the NEXT_PUBLIC_* values this file used to carry, they need no

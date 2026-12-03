@@ -35,6 +35,8 @@ interface NavItem {
   superOnly?: boolean;
   /** Hidden unless the caller is a super admin. */
   requiresSuper?: boolean;
+  /** Hidden unless the caller is an admin or super admin. */
+  requiresAdmin?: boolean;
   /** Show the unresolved-reports count beside the label. */
   badge?: boolean;
   /** Highlight for any path under href, not only an exact match. */
@@ -47,7 +49,7 @@ const adminNav: NavItem[] = [
   { href: "/admin/schedules", icon: Calendar, label: "Schedules" },
   { href: "/admin/moderation", icon: Shield, label: "Moderation" },
   { href: "/admin/settings", icon: Settings, label: "Group settings" },
-  { href: "/admin/outreach", icon: Megaphone, label: "Outreach" },
+  { href: "/admin/outreach", icon: Megaphone, label: "Outreach", requiresAdmin: true },
   // Moderation queue, with the unresolved count as a badge. Inside Super Admin,
   // so super admins only.
   { href: "/admin/super/reports", icon: Flag, label: "Reports", requiresSuper: true, badge: true, prefix: true },
@@ -57,7 +59,7 @@ const adminNav: NavItem[] = [
 export function AdminNav() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  const { isSuperAdmin } = useAdminRole();
+  const { isAdmin, isSuperAdmin } = useAdminRole();
   const adminFetch = useAdminFetch();
   const [unresolved, setUnresolved] = useState<number | null>(null);
 
@@ -84,7 +86,7 @@ export function AdminNav() {
 
   function items() {
     return adminNav
-      .filter((item) => !item.requiresSuper || isSuperAdmin)
+      .filter((item) => (!item.requiresSuper || isSuperAdmin) && (!item.requiresAdmin || isAdmin))
       .map(({ href, icon: Icon, label, superOnly, badge, prefix }) => {
         const active = prefix ? pathname.startsWith(href) : pathname === href;
         return (

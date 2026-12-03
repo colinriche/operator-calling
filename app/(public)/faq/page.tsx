@@ -53,7 +53,7 @@ export default function FAQPage() {
           Frequently asked questions
         </h1>
         <p className="text-xl text-muted-foreground">
-          Can't find an answer?{" "}
+          Can&apos;t find an answer?{" "}
           <a href="#contact" className="text-primary underline underline-offset-4">
             Get in touch.
           </a>

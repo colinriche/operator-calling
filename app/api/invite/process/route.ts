@@ -43,21 +43,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Identity mismatch" }, { status: 403 });
     }
 
-    // Only a number proved by Firebase Phone Auth may key an invite. The body's
-    // inviteePhone is client-supplied and is ignored unless it equals the verified one.
-    const verifiedPhone = typeof decoded.phone_number === "string" ? decoded.phone_number : "";
-    const phoneForInvite = verifiedPhone && inviteePhone === verifiedPhone ? verifiedPhone : "";
 
-    // Look up inviter by username (unique, human-readable identifier)
+    // Look up inviter by username (unique, human-readable identifier). A link made
+    // before they changed it carries the old one: the app keeps that reserved for
+    // them (reservedUsernames/{old}.previousOwnerUid), so it still finds them.
     const inviterQuery = await db
       .collection("user")
       .where("username", "==", inviterUsername)
       .limit(1)
       .get();
-    if (inviterQuery.empty) {
+    let inviterDoc = inviterQuery.docs[0];
+    if (!inviterDoc && /^[A-Za-z0-9._-]{1,64}$/.test(inviterUsername)) {
+      const reserved = await db.collection("reservedUsernames").doc(inviterUsername).get();
+      const prev = reserved.exists ? reserved.data()?.previousOwnerUid : null;
+      const prevDoc = typeof prev === "string" && prev ? await db.collection("user").doc(prev).get() : null;
+      if (prevDoc?.exists) inviterDoc = prevDoc as typeof inviterDoc;
+    }
+    if (!inviterDoc) {
       return NextResponse.json({ error: "Inviter not found" }, { status: 404 });
     }
-    const inviterDoc = inviterQuery.docs[0];
     const inviterUid = inviterDoc.id;
     const inviterData = inviterDoc.data();
     const inviterName: string = inviterData.name ?? inviterData.displayName ?? "Someone";
@@ -75,6 +79,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Group not found" }, { status: 404 });
       }
       const groupName: string | null = groupSnap.data()?.name ?? null;
+      // Only a member can invite into a group: otherwise anyone could build a link
+      // with their own username and any group's id, invite themselves, and the
+      // invite's grant would let them join a private group.
+      const groupMembers: unknown = groupSnap.data()?.memberIds;
+      if (!Array.isArray(groupMembers) || !groupMembers.includes(inviterUid)) {
+        return NextResponse.json({ error: "The inviter is not in this group" }, { status: 403 });
+      }
 
       // Avoid duplicate pending invites
       const existingSnap = await db
@@ -121,23 +132,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Phone-keyed record in the mobile app's `invites` collection so that
-    // matchPendingInvites() picks it up when the user signs in on the phone app.
-    if (phoneForInvite) {
-      batch.set(db.collection("invites").doc(), {
-        senderId: inviterUid,
-        senderName: inviterName,
-        phoneNumber: phoneForInvite,
-        method: "web_signup",
-        groupId: groupId ?? null,
-        groupName: groupId ? ((await db.collection("groups").doc(groupId).get()).data()?.name ?? null) : null,
-        addToIgnore: false,
-        status: "pending",
-        recipientUserId: inviteeUid,
-        createdAt: FieldValue.serverTimestamp(),
-        via: "sms_link",
-      });
-    }
+    // No extra `invites` (phone invite) record: the invitee signed in with a
+    // verified phone, which is the same account the app uses, so the request or
+    // group invite above already reaches them there. A second record showed the
+    // same invite twice in the app (Requests and Contacts > Pending Invites), and
+    // the copy not used stayed pending after the other was accepted.
 
     await batch.commit();
     return NextResponse.json({ success: true });

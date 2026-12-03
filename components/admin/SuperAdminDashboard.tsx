@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Users, BarChart3, Shield, Settings, Search, AlertTriangle, CheckCircle2, Phone, Globe, Archive, Trash2, Megaphone } from "lucide-react";
+import { Users, BarChart3, Shield, Settings, Search, AlertTriangle, CheckCircle2, Phone, Globe, Archive, Trash2,
+  UsersRound, Megaphone } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import { useAdminRole } from "@/hooks/useAdminRole";
 import { seedDashboardStarterData } from "@/lib/dashboardSeed";
 import { OutreachSourcesPanel } from "@/components/admin/OutreachSourcesPanel";
 import { ReportsQueue } from "@/components/admin/ReportsQueue";
+import { GroupRequestsPanel } from "@/components/admin/GroupRequestsPanel";
 import { DeletionRequestsPanel } from "@/components/admin/DeletionRequestsPanel";
 import { ACCOUNT_LABEL, ACCOUNT_TONE } from "@/components/admin/moderationFormat";
 import type { AccountStatus, QueueCounts } from "@/lib/moderation-model";
@@ -73,6 +75,7 @@ export function SuperAdminDashboard() {
   const [archives, setArchives] = useState<ArchiveRow[]>([]);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [purgingArchiveId, setPurgingArchiveId] = useState<string | null>(null);
+  const [restoringArchiveId, setRestoringArchiveId] = useState<string | null>(null);
   const [loadingArchives, setLoadingArchives] = useState(false);
   const [groupsCount, setGroupsCount] = useState(0);
   const [callsToday, setCallsToday] = useState(0);
@@ -245,6 +248,28 @@ export function SuperAdminDashboard() {
       );
     } finally {
       setDeletingUserId(null);
+    }
+  }
+
+  async function restoreArchive(archive: ArchiveRow) {
+    if (!user || !isSuperAdmin) return;
+    if (!window.confirm(`Restore ${archive.displayName}'s account? Their profile, contacts and groups come back; they sign in again with the same phone number.`)) return;
+    try {
+      setRestoringArchiveId(archive.id);
+      const token = await user.getIdToken();
+      const res = await fetch("/api/admin/archive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ archiveId: archive.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Failed to restore");
+      toast.success(`${archive.displayName}'s account restored.`);
+      await loadArchives();
+    } catch (error) {
+      toast.error(`Failed to restore: ${error instanceof Error ? error.message : "Unknown error"}`);
+    } finally {
+      setRestoringArchiveId(null);
     }
   }
 
@@ -428,6 +453,7 @@ export function SuperAdminDashboard() {
           <TabsTrigger value="analytics" className="gap-1.5 text-xs"><BarChart3 className="w-3.5 h-3.5" />Analytics</TabsTrigger>
           <TabsTrigger value="outreach" className="gap-1.5 text-xs"><Megaphone className="w-3.5 h-3.5" />Outreach</TabsTrigger>
           <TabsTrigger value="archive" className="gap-1.5 text-xs"><Archive className="w-3.5 h-3.5" />Archive</TabsTrigger>
+          <TabsTrigger value="group-requests" className="gap-1.5 text-xs"><UsersRound className="w-3.5 h-3.5" />Group requests</TabsTrigger>
           <TabsTrigger value="deletions" className="gap-1.5 text-xs"><Trash2 className="w-3.5 h-3.5" />Deletions</TabsTrigger>
           <TabsTrigger value="system" className="gap-1.5 text-xs"><Settings className="w-3.5 h-3.5" />System</TabsTrigger>
         </TabsList>
@@ -581,6 +607,19 @@ export function SuperAdminDashboard() {
                     <p className="text-xs text-muted-foreground">
                       {archive.matchedDocumentCount} docs captured
                     </p>
+                    {isSuperAdmin && archive.status === "completed" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={restoringArchiveId === archive.id}
+                        className="mt-3 mr-2 h-7"
+                        onClick={() => {
+                          void restoreArchive(archive);
+                        }}
+                      >
+                        {restoringArchiveId === archive.id ? "Restoring..." : "Restore account"}
+                      </Button>
+                    )}
                     {canPermanentlyDeleteArchives && (
                       <Button
                         size="sm"
@@ -602,6 +641,10 @@ export function SuperAdminDashboard() {
         </TabsContent>
 
         {/* Deletion requests - filed in the app or on the website; an admin reviews them here */}
+        <TabsContent value="group-requests" className="space-y-4">
+          <GroupRequestsPanel />
+        </TabsContent>
+
         <TabsContent value="deletions" className="space-y-4">
           <DeletionRequestsPanel />
         </TabsContent>
@@ -688,7 +731,7 @@ export function SuperAdminDashboard() {
             </Button>
             {!canSeedDashboardData && (
               <p className="text-xs text-muted-foreground">
-                You must have an admin role in Firestore (`user/&lt;uid&gt;` with `role: "admin"`).
+                You must have an admin role in Firestore (`user/&lt;uid&gt;` with `role: &quot;admin&quot;`).
               </p>
             )}
           </div>
