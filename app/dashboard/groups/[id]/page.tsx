@@ -8,6 +8,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { onAuthStateChanged, getIdToken } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { recall, remember } from "@/lib/page-cache";
 import { toast } from "sonner";
 import {
   Users, Calendar, Settings, Shield, ArrowLeft,
@@ -156,6 +157,15 @@ function sortSchedules(items: Schedule[]) {
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
+/** What this group's page last showed, kept for the tab (lib/page-cache.ts). */
+interface GroupPageSnapshot {
+  group: GroupDetail;
+  members: Member[];
+  pendingInvites: PendingInvite[];
+  joinRequests: JoinRequest[];
+  schedules: Schedule[];
+}
+
 export default function GroupDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
@@ -165,13 +175,24 @@ export default function GroupDetailPage({ params }: { params: Promise<{ id: stri
   const [uid, setUid] = useState<string | null>(null);
   // From the `admins` collection via the server, not the `role` on the user profile.
   const { isSuperAdmin } = useAdminRole();
-  const [group, setGroup] = useState<GroupDetail | null>(null);
-  const [members, setMembers] = useState<Member[]>([]);
-  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
-  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
+  // Back on this group: start from what it last showed and refresh quietly.
+  const cacheKey = `group-manage:${id}`;
+  const [start] = useState(() =>
+    recall<GroupPageSnapshot>(typeof window !== "undefined" ? auth.currentUser?.uid : null, cacheKey)
+  );
+  const [group, setGroup] = useState<GroupDetail | null>(start?.group ?? null);
+  const [members, setMembers] = useState<Member[]>(start?.members ?? []);
+  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>(start?.pendingInvites ?? []);
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>(start?.joinRequests ?? []);
   const [resolvingRequestId, setResolvingRequestId] = useState<string | null>(null);
-  const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [schedules, setSchedules] = useState<Schedule[]>(start?.schedules ?? []);
+  const [loading, setLoading] = useState(!start);
+
+  // Keep the remembered copy in step with the page (invites, removals, edits).
+  useEffect(() => {
+    if (!uid || loading || !group) return;
+    remember<GroupPageSnapshot>(uid, cacheKey, { group, members, pendingInvites, joinRequests, schedules });
+  }, [uid, loading, cacheKey, group, members, pendingInvites, joinRequests, schedules]);
   const [activeTab, setActiveTab] = useState<GroupTab>(() =>
     normalizeGroupTab(searchParams.get("tab"))
   );

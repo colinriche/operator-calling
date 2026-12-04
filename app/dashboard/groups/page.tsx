@@ -6,6 +6,7 @@ import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { onAuthStateChanged, getIdToken } from "firebase/auth";
 import { auth } from "@/lib/firebase";
+import { recall, remember } from "@/lib/page-cache";
 import { toast } from "sonner";
 import { Users, Crown, Plus, X, Loader2, Briefcase, Dumbbell, Users2, GraduationCap, LayoutGrid, Heart } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -24,11 +25,22 @@ interface GroupSummary {
   createdAt: string | null;
 }
 
+const GROUPS_KEY = "groups-list";
+
 export default function GroupsPage() {
   const router = useRouter();
   const [uid, setUid] = useState<string | null>(null);
-  const [groups, setGroups] = useState<GroupSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Back on Groups: show the list it last showed and refresh quietly.
+  const [start] = useState(() =>
+    recall<GroupSummary[]>(typeof window !== "undefined" ? auth.currentUser?.uid : null, GROUPS_KEY)
+  );
+  const [groups, setGroups] = useState<GroupSummary[]>(start ?? []);
+  const [loading, setLoading] = useState(!start);
+
+  // Keep the remembered list in step with the page (a new group included).
+  useEffect(() => {
+    if (uid && !loading) remember(uid, GROUPS_KEY, groups);
+  }, [uid, loading, groups]);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -48,7 +60,7 @@ export default function GroupsPage() {
       const data = await res.json();
       setGroups(data.groups ?? []);
     } catch {
-      toast.error("Couldn't load groups.");
+      if (!recall(currentUser.uid, GROUPS_KEY)) toast.error("Couldn't load groups.");
     } finally {
       setLoading(false);
     }

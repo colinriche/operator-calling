@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { auth } from "@/lib/firebase";
+import { isFresh, recall, remember } from "@/lib/page-cache";
 import type { AdminRole } from "@/lib/admins";
 
 // ─── The caller's administrative role ────────────────────────────────────────
@@ -29,12 +31,22 @@ interface AdminRoleState {
   loading: boolean;
 }
 
+interface KnownRole {
+  role: AdminRole | null;
+  email: string | null;
+  source: "admins" | null;
+}
+const ROLE_KEY = "admin-role";
+const ROLE_FRESH_MS = 60_000;
+
 export function useAdminRole(): AdminRoleState {
   const { user, loading: authLoading } = useAuth();
-  const [role, setRole] = useState<AdminRole | null>(null);
-  const [email, setEmail] = useState<string | null>(null);
-  const [source, setSource] = useState<"admins" | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Remembered for the tab, so menus don't wait on the server on every page.
+  const [start] = useState(() => recall<KnownRole>(typeof window !== "undefined" ? auth.currentUser?.uid : null, ROLE_KEY));
+  const [role, setRole] = useState<AdminRole | null>(start?.role ?? null);
+  const [email, setEmail] = useState<string | null>(start?.email ?? null);
+  const [source, setSource] = useState<"admins" | null>(start?.source ?? null);
+  const [loading, setLoading] = useState(!start);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,6 +61,14 @@ export function useAdminRole(): AdminRoleState {
         return;
       }
 
+      const known = recall<KnownRole>(user.uid, ROLE_KEY);
+      if (known) {
+        setRole(known.role);
+        setEmail(known.email);
+        setSource(known.source);
+        setLoading(false);
+        if (isFresh(user.uid, ROLE_KEY, ROLE_FRESH_MS)) return;
+      }
       try {
         const token = await user.getIdToken();
         const res = await fetch("/api/admin/admins", {
@@ -56,13 +76,21 @@ export function useAdminRole(): AdminRoleState {
         });
         // A 403 is a normal answer here: not an admin.
         const data = res.ok ? await res.json() : null;
-        if (!cancelled) {
-          setRole(data?.you?.role ?? null);
-          setEmail(data?.you?.email ?? null);
-          setSource(data?.you?.source ?? null);
+        const next: KnownRole = {
+          role: data?.you?.role ?? null,
+          email: data?.you?.email ?? null,
+          source: data?.you?.source ?? null,
+        };
+        // Only a real answer (200, or 403 = not an admin) is remembered.
+        const answered = res.ok || res.status === 403;
+        if (answered) remember(user.uid, ROLE_KEY, next);
+        if (!cancelled && (answered || !known)) {
+          setRole(next.role);
+          setEmail(next.email);
+          setSource(next.source);
         }
       } catch {
-        if (!cancelled) setRole(null);
+        if (!cancelled && !known) setRole(null);
       } finally {
         if (!cancelled) setLoading(false);
       }

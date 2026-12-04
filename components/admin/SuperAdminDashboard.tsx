@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { auth } from "@/lib/firebase";
+import { recall, remember } from "@/lib/page-cache";
 import { Users, BarChart3, Shield, Settings, Search, AlertTriangle, CheckCircle2, Phone, Globe, Archive, Trash2,
   UsersRound, Megaphone } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -58,22 +60,45 @@ interface ArchiveRow {
 // `operator-calling`; that lives in the app repo, not this one.
 const USER_MANAGEMENT_FUNCTION_URL = `https://us-central1-${firebaseProjectId()}.cloudfunctions.net/sendFcmMessage`;
 
+/** What the overview last showed, kept for the tab (lib/page-cache.ts). */
+interface OverviewSnapshot {
+  users: UserRow[];
+  unresolvedReports: number;
+  groupsCount: number;
+  callsToday: number;
+  completedCalls30d: number;
+  failedCalls30d: number;
+}
+const OVERVIEW_KEY = "super-admin-overview";
+
 export function SuperAdminDashboard() {
   const { user, loading: authLoading } = useAuth();
   const [userSearch, setUserSearch] = useState("");
 
-  const [loading, setLoading] = useState(true);
-  const [users, setUsers] = useState<UserRow[]>([]);
-  const [unresolvedReports, setUnresolvedReports] = useState(0);
+  // Back on Super Admin: start from what it last showed and refresh quietly.
+  const [start] = useState(() =>
+    recall<OverviewSnapshot>(typeof window !== "undefined" ? auth.currentUser?.uid : null, OVERVIEW_KEY)
+  );
+  const [loading, setLoading] = useState(!start);
+  const [users, setUsers] = useState<UserRow[]>(start?.users ?? []);
+  const [unresolvedReports, setUnresolvedReports] = useState(start?.unresolvedReports ?? 0);
   const [archives, setArchives] = useState<ArchiveRow[]>([]);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [purgingArchiveId, setPurgingArchiveId] = useState<string | null>(null);
   const [restoringArchiveId, setRestoringArchiveId] = useState<string | null>(null);
   const [loadingArchives, setLoadingArchives] = useState(false);
-  const [groupsCount, setGroupsCount] = useState(0);
-  const [callsToday, setCallsToday] = useState(0);
-  const [completedCalls30d, setCompletedCalls30d] = useState(0);
-  const [failedCalls30d, setFailedCalls30d] = useState(0);
+  const [groupsCount, setGroupsCount] = useState(start?.groupsCount ?? 0);
+  const [callsToday, setCallsToday] = useState(start?.callsToday ?? 0);
+  const [completedCalls30d, setCompletedCalls30d] = useState(start?.completedCalls30d ?? 0);
+  const [failedCalls30d, setFailedCalls30d] = useState(start?.failedCalls30d ?? 0);
+
+  // Keep the remembered copy in step with the page (deletions included).
+  useEffect(() => {
+    if (!user || loading) return;
+    remember<OverviewSnapshot>(user.uid, OVERVIEW_KEY, {
+      users, unresolvedReports, groupsCount, callsToday, completedCalls30d, failedCalls30d,
+    });
+  }, [user, loading, users, unresolvedReports, groupsCount, callsToday, completedCalls30d, failedCalls30d]);
 
   // Authority comes from the `admins` collection, not from the `user` document
   // - see hooks/useAdminRole.ts. Server routes re-check regardless.
@@ -127,7 +152,8 @@ export function SuperAdminDashboard() {
         return;
       }
 
-      setLoading(true);
+      const shown = recall<OverviewSnapshot>(user.uid, OVERVIEW_KEY);
+      if (!shown) setLoading(true);
       try {
         const token = await user.getIdToken();
         const res = await fetch("/api/admin/overview", {

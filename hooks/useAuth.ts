@@ -5,6 +5,7 @@ import { onAuthStateChanged, signOut, User } from "firebase/auth";
 import { doc, getDoc, collection, query, where, getDocs } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 import { markSignedIn, markSignedOut } from "@/lib/session-cookie";
+import { forgetAll, isFresh, recall, remember } from "@/lib/page-cache";
 import type { UserProfile } from "@/types";
 
 interface AuthState {
@@ -44,90 +45,111 @@ async function claimWaitlistGroups(u: User): Promise<void> {
   }
 }
 
-export function useAuth(): AuthState {
-  const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [profileDocId, setProfileDocId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [isLinked, setIsLinked] = useState(false);
+interface ProfileResult {
+  profile: UserProfile | null;
+  profileDocId: string | null;
+  isLinked: boolean;
+}
 
-  const loadProfile = useCallback(async (u: User) => {
-    try {
-      const hasLinkedMarker = (p: UserProfile, uid: string) => {
-        const aliases = (p as UserProfile & { linkedWebUids?: unknown }).linkedWebUids;
-        return Boolean(
-          p.systemName ||
-          p.linkedSystemName ||
-          p.linkedWebUid === uid ||
-          (Array.isArray(aliases) && aliases.includes(uid))
-        );
-      };
+const NO_PROFILE: ProfileResult = { profile: null, profileDocId: null, isLinked: false };
+const PROFILE_KEY = "auth-profile";
+// Every page and several components use this hook; one lookup a minute is plenty.
+const PROFILE_FRESH_MS = 60_000;
 
-      const applyProfile = async (docId: string, p: UserProfile, linked: boolean) => {
-        if (p.archived === true) {
-          await signOut(auth);
-          return true;
-        }
-        setProfile(p);
-        setProfileDocId(docId);
-        setIsLinked(linked);
-        return true;
-      };
-
-      // 1. Prefer explicit alias links. Phone auth can create a new Firebase UID,
-      // so linked accounts may not live at user/{auth.uid}.
-      const linkedArrayQ = await getDocs(
-        query(collection(db, "user"), where("linkedWebUids", "array-contains", u.uid))
+/** Finds the `user` document behind this sign-in, or "archived". */
+async function fetchProfile(u: User): Promise<ProfileResult | "archived"> {
+  try {
+    const hasLinkedMarker = (p: UserProfile, uid: string) => {
+      const aliases = (p as UserProfile & { linkedWebUids?: unknown }).linkedWebUids;
+      return Boolean(
+        p.systemName ||
+        p.linkedSystemName ||
+        p.linkedWebUid === uid ||
+        (Array.isArray(aliases) && aliases.includes(uid))
       );
-      if (!linkedArrayQ.empty) {
-        const docSnap = linkedArrayQ.docs[0];
-        const p = docSnap.data() as UserProfile;
-        if (await applyProfile(docSnap.id, p, true)) return;
-      }
+    };
+    const found = (docId: string, p: UserProfile, linked: boolean): ProfileResult | "archived" =>
+      p.archived === true ? "archived" : { profile: p, profileDocId: docId, isLinked: linked };
 
-      const linkedQ = await getDocs(
-        query(collection(db, "user"), where("linkedWebUid", "==", u.uid))
-      );
-      if (!linkedQ.empty) {
-        const docSnap = linkedQ.docs[0];
-        const p = docSnap.data() as UserProfile;
-        if (await applyProfile(docSnap.id, p, true)) return;
-      }
-
-      // 1. Try direct UID lookup
-      const snap = await getDoc(doc(db, "user", u.uid));
-      if (snap.exists()) {
-        const p = snap.data() as UserProfile;
-        const aliases = (p as UserProfile & { linkedWebUids?: unknown }).linkedWebUids;
-        const directLooksLikeStub = !(
-          p.systemName ||
-          p.linkedSystemName ||
-          p.linkedWebUid ||
-          aliases ||
-          p.role ||
-          p.displayName ||
-          p.name ||
-          p.phoneNumber
-        );
-        if (!directLooksLikeStub) {
-          if (await applyProfile(snap.id, p, hasLinkedMarker(p, u.uid))) return;
-        }
-      }
-
-      // 2. No profile by alias or uid. An email address is deliberately NOT used
-      // to look for one: sharing an email is not proof that two accounts are the
-      // same person (docs/phone-first-auth.md). A phone sign-in is matched to its
-      // app profile by /api/account/resolve, from the verified number.
-
-      // 3. Brand new web-only account - no Firestore doc yet
-      setProfile(null);
-      setProfileDocId(null);
-      setIsLinked(false);
-    } catch {
-      setProfile(null);
-      setProfileDocId(null);
-      setIsLinked(false);
+    // 1. Prefer explicit alias links. Phone auth can create a new Firebase UID,
+    // so linked accounts may not live at user/{auth.uid}.
+    const linkedArrayQ = await getDocs(
+      query(collection(db, "user"), where("linkedWebUids", "array-contains", u.uid))
+    );
+    if (!linkedArrayQ.empty) {
+      const docSnap = linkedArrayQ.docs[0];
+      return found(docSnap.id, docSnap.data() as UserProfile, true);
     }
+
+    const linkedQ = await getDocs(
+      query(collection(db, "user"), where("linkedWebUid", "==", u.uid))
+    );
+    if (!linkedQ.empty) {
+      const docSnap = linkedQ.docs[0];
+      return found(docSnap.id, docSnap.data() as UserProfile, true);
+    }
+
+    // 1. Try direct UID lookup
+    const snap = await getDoc(doc(db, "user", u.uid));
+    if (snap.exists()) {
+      const p = snap.data() as UserProfile;
+      const aliases = (p as UserProfile & { linkedWebUids?: unknown }).linkedWebUids;
+      const directLooksLikeStub = !(
+        p.systemName ||
+        p.linkedSystemName ||
+        p.linkedWebUid ||
+        aliases ||
+        p.role ||
+        p.displayName ||
+        p.name ||
+        p.phoneNumber
+      );
+      if (!directLooksLikeStub) return found(snap.id, p, hasLinkedMarker(p, u.uid));
+    }
+
+    // 2. No profile by alias or uid. An email address is deliberately NOT used
+    // to look for one: sharing an email is not proof that two accounts are the
+    // same person (docs/phone-first-auth.md). A phone sign-in is matched to its
+    // app profile by /api/account/resolve, from the verified number.
+
+    // 3. Brand new web-only account - no Firestore doc yet
+    return NO_PROFILE;
+  } catch {
+    return NO_PROFILE;
+  }
+}
+
+// One lookup at a time per person, shared by every component that asks.
+const inflight = new Map<string, Promise<ProfileResult | "archived">>();
+function lookupProfile(u: User): Promise<ProfileResult | "archived"> {
+  const running = inflight.get(u.uid);
+  if (running) return running;
+  const p = fetchProfile(u).finally(() => inflight.delete(u.uid));
+  inflight.set(u.uid, p);
+  return p;
+}
+
+export function useAuth(): AuthState {
+  // Coming back to a page in the same tab: start signed in, with the profile
+  // already known, instead of "loading" while it is looked up again.
+  const startUser = typeof window !== "undefined" ? auth.currentUser : null;
+  const start = recall<ProfileResult>(startUser?.uid, PROFILE_KEY);
+  const [user, setUser] = useState<User | null>(start ? startUser : null);
+  const [profile, setProfile] = useState<UserProfile | null>(start?.profile ?? null);
+  const [profileDocId, setProfileDocId] = useState<string | null>(start?.profileDocId ?? null);
+  const [loading, setLoading] = useState(!start);
+  const [isLinked, setIsLinked] = useState(start?.isLinked ?? false);
+
+  const apply = useCallback(async (u: User, r: ProfileResult | "archived") => {
+    if (r === "archived") {
+      forgetAll();
+      await signOut(auth);
+      return;
+    }
+    remember(u.uid, PROFILE_KEY, r);
+    setProfile(r.profile);
+    setProfileDocId(r.profileDocId);
+    setIsLinked(r.isLinked);
   }, []);
 
   useEffect(() => {
@@ -138,22 +160,32 @@ export function useAuth(): AuthState {
       // would bounce them straight back.
       if (u) markSignedIn();
       else markSignedOut();
-      if (u) {
-        await loadProfile(u);
-        void claimWaitlistGroups(u);
-      } else {
+      if (!u) {
+        forgetAll();
         setProfile(null);
         setProfileDocId(null);
         setIsLinked(false);
+        setLoading(false);
+        return;
       }
+      void claimWaitlistGroups(u);
+      const known = recall<ProfileResult>(u.uid, PROFILE_KEY);
+      if (known) {
+        // Show what we have now; look again quietly if it is over a minute old.
+        await apply(u, known);
+        setLoading(false);
+        if (!isFresh(u.uid, PROFILE_KEY, PROFILE_FRESH_MS)) void lookupProfile(u).then((r) => apply(u, r));
+        return;
+      }
+      await apply(u, await lookupProfile(u));
       setLoading(false);
     });
     return () => unsubscribe();
-  }, [loadProfile]);
+  }, [apply]);
 
   const refreshProfile = useCallback(async () => {
-    if (user) await loadProfile(user);
-  }, [user, loadProfile]);
+    if (user) await apply(user, await fetchProfile(user));
+  }, [user, apply]);
 
   return { user, profile, loading, isLinked, profileDocId, refreshProfile };
 }
