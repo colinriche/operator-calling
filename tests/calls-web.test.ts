@@ -1,0 +1,115 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { decodeCallPush, REQUIRED_KEYS, ringIsStale } from "@/lib/calls/push";
+import { callsAccountFrom } from "@/lib/calls/session";
+import { browserLabel, supportFrom } from "@/lib/calls/web-push";
+
+// Browser call pushes are pinned by the operator repo's contract fixtures (*.web.json),
+// copied here. When the operator repo is checked out next to this one, the copies must match.
+const FIXTURES = path.join(__dirname, "fixtures/calls");
+const SOURCE = path.join(__dirname, "../../operator/contract/fixtures");
+const names = fs.readdirSync(FIXTURES).filter((f) => f.endsWith(".web.json"));
+const fixture = (name: string) => JSON.parse(fs.readFileSync(path.join(FIXTURES, name), "utf8"));
+const data = (name: string, sentAt = 1_800_000_000_000) => ({ ...fixture(name).message.data, timestamp: String(sentAt) });
+
+describe("browser call pushes (contract fixtures)", () => {
+  it("has the fixtures", () => {
+    expect(names.sort()).toEqual([
+      "direct_call_answered_elsewhere.web.json",
+      "direct_call_declined_elsewhere.web.json",
+      "direct_call_end.web.json",
+      "direct_call_ring.web.json",
+    ]);
+  });
+
+  it.skipIf(!fs.existsSync(SOURCE))("matches the operator repo's fixtures", () => {
+    const upstream = fs.readdirSync(SOURCE).filter((f) => f.endsWith(".web.json")).sort();
+    expect(upstream).toEqual(names.sort());
+    for (const n of names) expect(fixture(n)).toEqual(JSON.parse(fs.readFileSync(path.join(SOURCE, n), "utf8")));
+  });
+
+  it("agrees on the required keys", () => {
+    for (const n of names) expect(fixture(n).required).toEqual([...REQUIRED_KEYS]);
+  });
+
+  it("a ring decodes to who is calling and which room", () => {
+    expect(decodeCallPush(data("direct_call_ring.web.json"))).toEqual({
+      kind: "ring",
+      callId: "11111111-1111-4111-8111-111111111111",
+      roomId: "22222222-2222-4222-8222-222222222222",
+      callerId: "caller-uid",
+      callerName: "Ada Caller",
+      callerUsername: "ada",
+      callerImageUrl: "https://example.test/ada.png",
+      callType: "audio",
+      sentAt: 1_800_000_000_000,
+    });
+  });
+
+  it("the end, and the end because another device answered", () => {
+    expect(decodeCallPush(data("direct_call_end.web.json"))).toMatchObject({ kind: "end", answeredElsewhere: false, declinedElsewhere: false });
+    expect(decodeCallPush(data("direct_call_declined_elsewhere.web.json"))).toMatchObject({ kind: "end", answeredElsewhere: false, declinedElsewhere: true });
+    expect(decodeCallPush(data("direct_call_answered_elsewhere.web.json"))).toMatchObject({
+      kind: "end",
+      answeredElsewhere: true,
+      callId: "11111111-1111-4111-8111-111111111111",
+    });
+  });
+
+  it("anything else is not a call", () => {
+    const ring = data("direct_call_ring.web.json");
+    expect(decodeCallPush({ ...ring, type: "group_call_invite" }).kind).toBe("other");
+    expect(decodeCallPush({ ...ring, timestamp: 5 }).kind).toBe("other");
+    expect(decodeCallPush({ ...ring, notificationId: "" }).kind).toBe("other");
+    expect(decodeCallPush(Object.fromEntries(Object.entries(ring).filter(([k]) => k !== "webrtcRoomId"))).kind).toBe("other");
+    expect(decodeCallPush(null).kind).toBe("other");
+  });
+
+  it("a ring older than 45 s is stale", () => {
+    const now = 1_800_000_000_000;
+    expect(ringIsStale({ sentAt: now - 45_000 }, now)).toBe(false);
+    expect(ringIsStale({ sentAt: now - 45_001 }, now)).toBe(true);
+    expect(ringIsStale({ sentAt: now + 60_000 }, now)).toBe(true);
+  });
+});
+
+describe("the account calls run as", () => {
+  it("the website login itself, or the phone account it resolves to", () => {
+    expect(callsAccountFrom(200, { status: "found", uid: "w", canonicalUserId: "w", token: null }, "w")).toEqual({ kind: "same", uid: "w" });
+    expect(callsAccountFrom(200, { status: "found", uid: "w", canonicalUserId: "p", token: "ct" }, "w")).toEqual({ kind: "other", uid: "p", token: "ct" });
+  });
+
+  it("refusals", () => {
+    expect(callsAccountFrom(200, { status: "not_found", uid: "w" }, "w")).toEqual({ kind: "error", reason: "no_profile" });
+    expect(callsAccountFrom(409, { status: "multiple_matches" }, "w")).toEqual({ kind: "error", reason: "multiple_matches" });
+    expect(callsAccountFrom(403, { status: "account_deleted" }, "w")).toEqual({ kind: "error", reason: "account_deleted" });
+    expect(callsAccountFrom(500, {}, "w")).toEqual({ kind: "error", reason: "unavailable" });
+    expect(callsAccountFrom(200, { status: "found", canonicalUserId: "p", token: null }, "w")).toEqual({ kind: "error", reason: "unavailable" });
+    expect(callsAccountFrom(200, null, "w")).toEqual({ kind: "error", reason: "unavailable" });
+  });
+});
+
+describe("browser support", () => {
+  const desktop = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+  const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+  const env = { hasServiceWorker: true, hasPush: true, hasNotification: true, permission: "default", userAgent: desktop, standalone: false };
+
+  it("desktop browsers with push are fine; blocked notifications are reported", () => {
+    expect(supportFrom(env)).toBe("ok");
+    expect(supportFrom({ ...env, permission: "denied" })).toBe("denied");
+    expect(supportFrom({ ...env, hasPush: false })).toBe("unsupported");
+  });
+
+  it("iPhone Safari needs the Home Screen app", () => {
+    expect(supportFrom({ ...env, userAgent: iphone, hasPush: false })).toBe("ios_needs_home_screen");
+    expect(supportFrom({ ...env, userAgent: iphone, standalone: true })).toBe("ok");
+  });
+
+  it("labels browsers without detail", () => {
+    expect(browserLabel(desktop)).toBe("Chrome on macOS");
+    expect(browserLabel(iphone)).toBe("Safari on iOS");
+    expect(browserLabel("Mozilla/5.0 (Windows NT 10.0) Gecko/20100101 Firefox/140.0")).toBe("Firefox on Windows");
+    expect(browserLabel("x")).toBe("Browser");
+  });
+});

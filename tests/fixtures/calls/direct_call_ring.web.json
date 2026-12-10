@@ -1,0 +1,41 @@
+{
+  "description": "Direct 1:1 call ringing a browser on the website (docs/WEB_CALLING_PLAN.md). The FCM direct-call data, data only (the page or its service worker shows the ring), Urgency high, TTL 30 s. Sent to every browser of the callee alongside the phone; beside a phone only when user.answerClaims is true.",
+  "transport": "web",
+  "type": null,
+  "producers": [
+    "functions: sendFcmMessage fan-out (fanOutToBrowsers) for every direct-call push with targetUid",
+    "functions: sendVoipPush fan-out (webDataFromVoip) for a direct-call VoIP ring"
+  ],
+  "consumers": [
+    "website: call provider (open tab) and firebase-messaging-sw.js (closed tab)"
+  ],
+  "required": [
+    "userId",
+    "name",
+    "callType",
+    "callAction",
+    "notificationId",
+    "webrtcRoomId",
+    "timestamp"
+  ],
+  "message": {
+    "token": "<web-token>",
+    "data": {
+      "userId": "caller-uid",
+      "name": "Ada Caller",
+      "username": "ada",
+      "imageUrl": "https://example.test/ada.png",
+      "callType": "audio",
+      "callAction": "join",
+      "notificationId": "11111111-1111-4111-8111-111111111111",
+      "webrtcRoomId": "22222222-2222-4222-8222-222222222222",
+      "timestamp": "<ms>"
+    },
+    "webpush": {
+      "headers": {
+        "Urgency": "high",
+        "TTL": "30"
+      }
+    }
+  }
+}

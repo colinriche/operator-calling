@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { BrowserCallsCard } from "@/components/dashboard/BrowserCallsCard";
+import { webCallsEnabled } from "@/lib/calls/flag";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -12,6 +14,7 @@ export default function SettingsPage() {
       <p className="text-muted-foreground mb-8">Account and app settings.</p>
 
       <div className="space-y-4">
+        {webCallsEnabled() && <BrowserCallsCard />}
         <div className="bg-card rounded-2xl p-5 border border-border/60 flex items-center justify-between">
           <div>
             <p className="font-semibold text-sm text-foreground">Profile and preferences</p>
