@@ -15,7 +15,12 @@ const data = (name: string, sentAt = 1_800_000_000_000) => ({ ...fixture(name).m
 
 describe("browser call pushes (contract fixtures)", () => {
   it("has the fixtures", () => {
-    expect(names.sort()).toEqual(["direct_call_answered_elsewhere.web.json", "direct_call_end.web.json", "direct_call_ring.web.json"]);
+    expect(names.sort()).toEqual([
+      "direct_call_answered_elsewhere.web.json",
+      "direct_call_declined_elsewhere.web.json",
+      "direct_call_end.web.json",
+      "direct_call_ring.web.json",
+    ]);
   });
 
   it.skipIf(!fs.existsSync(SOURCE))("matches the operator repo's fixtures", () => {
@@ -43,7 +48,8 @@ describe("browser call pushes (contract fixtures)", () => {
   });
 
   it("the end, and the end because another device answered", () => {
-    expect(decodeCallPush(data("direct_call_end.web.json"))).toMatchObject({ kind: "end", answeredElsewhere: false });
+    expect(decodeCallPush(data("direct_call_end.web.json"))).toMatchObject({ kind: "end", answeredElsewhere: false, declinedElsewhere: false });
+    expect(decodeCallPush(data("direct_call_declined_elsewhere.web.json"))).toMatchObject({ kind: "end", answeredElsewhere: false, declinedElsewhere: true });
     expect(decodeCallPush(data("direct_call_answered_elsewhere.web.json"))).toMatchObject({
       kind: "end",
       answeredElsewhere: true,

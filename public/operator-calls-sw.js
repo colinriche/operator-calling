@@ -59,6 +59,16 @@ self.addEventListener("notificationclick", (event) => {
   const url = "/dashboard/calls?incoming=" + encodeURIComponent(d.notificationId || d.roomId || "");
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // A dashboard tab is open: it is the one ringing (the call bar). Bring it to the front;
+    // navigating would drop the ring.
+    const ringing = windows.find((w) => {
+      const u = new URL(w.url);
+      return u.origin === self.location.origin && u.pathname.startsWith("/dashboard") && "focus" in w;
+    });
+    if (ringing) {
+      await ringing.focus();
+      return;
+    }
     for (const w of windows) {
       if (new URL(w.url).origin === self.location.origin && "focus" in w) {
         await w.focus();

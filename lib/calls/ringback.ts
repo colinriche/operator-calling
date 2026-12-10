@@ -12,13 +12,23 @@ export interface ToneShape {
 export const RINGBACK: ToneShape = { freqs: [400, 450], gain: 0.08, bursts: [[0, 0.4], [0.6, 0.4]], everyMs: 3000 };
 export const RINGTONE: ToneShape = { freqs: [660, 880], gain: 0.18, bursts: [[0, 0.25], [0.35, 0.25], [0.7, 0.25]], everyMs: 2000 };
 
-export function createRingtone() {
-  return createRingback(RINGTONE);
+/** [onAudible]: a click let a held-back ringtone start. */
+export function createRingtone(onAudible?: () => void) {
+  return createRingback(RINGTONE, onAudible);
 }
 
-export function createRingback(shape: ToneShape = RINGBACK) {
+/** A click, tap or key press: what lets a page that had none start its sound (autoplay rules). */
+export const GESTURES = ["pointerdown", "keydown", "touchstart"] as const;
+
+export function createRingback(shape: ToneShape = RINGBACK, onAudible?: () => void) {
   let ctx: AudioContext | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let unlock: (() => void) | null = null;
+
+  function stopUnlocking() {
+    if (unlock && typeof window !== "undefined") for (const g of GESTURES) window.removeEventListener(g, unlock, true);
+    unlock = null;
+  }
 
   function burst(at: number, length: number) {
     if (!ctx) return;
@@ -51,10 +61,28 @@ export function createRingback(shape: ToneShape = RINGBACK) {
       } catch {
         return;
       }
+      // A page nobody has clicked yet starts its sound suspended (Chrome's autoplay rules):
+      // the first click, tap or key press anywhere on it starts the tone, mid-ring.
+      if (ctx.state === "suspended" && typeof window !== "undefined") {
+        const c = ctx;
+        unlock = () => {
+          void c.resume().then(() => {
+            if (c.state !== "running" || !unlock) return;
+            stopUnlocking();
+            onAudible?.();
+          }, () => {});
+        };
+        for (const g of GESTURES) window.addEventListener(g, unlock, true);
+      }
       cycle();
       timer = setInterval(cycle, shape.everyMs);
     },
+    /** Whether the browser keeps the tone silent for now (no click on the page yet). */
+    blocked() {
+      return !!ctx && ctx.state !== "running";
+    },
     stop() {
+      stopUnlocking();
       if (timer) clearInterval(timer);
       timer = null;
       void ctx?.close().catch(() => {});

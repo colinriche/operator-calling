@@ -326,14 +326,20 @@ export class CallBackend {
    * and browsers may all ring and the first claim wins. True when this device holds the claim
    * (now or already); false when another device does. The rules allow the claim once.
    */
-  async claim(roomId: string, c: { device: string; notificationId: string; callerId: string }): Promise<boolean> {
+  async claim(roomId: string, c: { device: string; notificationId: string; callerId: string; declined?: boolean }): Promise<boolean> {
     const ref = doc(this.db, "room", roomId);
     return runTransaction(this.db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("room gone");
       const by = snap.data().answeredBy as { uid?: string; device?: string } | undefined;
       if (by && typeof by === "object") return by.uid === this.myUid && by.device === c.device;
-      tx.update(ref, { answeredBy: { uid: this.myUid, device: c.device, at: serverTimestamp(), notificationId: c.notificationId, callerId: c.callerId } });
+      // A decline claims too, marked: the other devices stop as declined elsewhere.
+      tx.update(ref, {
+        answeredBy: {
+          uid: this.myUid, device: c.device, at: serverTimestamp(), notificationId: c.notificationId, callerId: c.callerId,
+          ...(c.declined ? { declined: true } : {}),
+        },
+      });
       return true;
     });
   }

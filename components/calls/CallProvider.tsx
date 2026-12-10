@@ -54,6 +54,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const [now, setNow] = useState(() => Date.now());
   const audio = useRef<HTMLAudioElement>(null);
   const current = useRef<WebCall | null>(null);
+  const ringtone = useRef<ReturnType<typeof createRingtone> | null>(null);
   const starting = useRef(false);
   const dismiss = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -177,8 +178,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const backend = new CallBackend(session.db, session.uid, session.idToken, (s) => log?.(s));
+      const tone = (ringtone.current = createRingtone(() => log?.(`incoming ${p.callId.slice(0, 8)}: ringtone audible after a click on the page`)));
       const c = new IncomingCall(
-        { db: session.db, myUid: session.uid, idToken: session.idToken, remoteAudio: audio.current!, onView, log, tone: createRingtone() },
+        { db: session.db, myUid: session.uid, idToken: session.idToken, remoteAudio: audio.current!, onView, log, tone },
         {
           callId: p.callId,
           roomId: p.roomId,
@@ -199,8 +201,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       if (p.kind === "end") {
         const c = current.current;
         if (c instanceof IncomingCall && c.callId === p.callId) {
-          log?.(`end push for ${p.callId.slice(0, 8)}${p.answeredElsewhere ? ": answered on another device" : ""}`);
-          c.remoteEnd(p.answeredElsewhere);
+          const elsewhere = p.answeredElsewhere ? "answered" : p.declinedElsewhere ? "declined" : null;
+          log?.(`end push for ${p.callId.slice(0, 8)}${elsewhere ? `: ${elsewhere} on another device` : ""}`);
+          c.remoteEnd(elsewhere);
         }
         return;
       }
@@ -242,9 +245,34 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       on = !on;
       document.title = on ? `${view.peer.name} is calling` : before;
     }, 1000);
+    // The browser keeps the ringtone silent on a page nobody has clicked yet: say so with a
+    // system notification (it makes the system's sound). A tab in the background already has
+    // the service worker's. Closed when the ring stops.
+    const tag = `operator-call-${view.callId}`;
+    const check = setTimeout(() => {
+      if (!ringtone.current?.blocked?.() || document.visibilityState !== "visible") return;
+      if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+      if (process.env.NODE_ENV !== "production") console.info(`[OpCall] incoming ${view.callId.slice(0, 8)}: ringtone held back until the page is clicked: notification shown`);
+      void navigator.serviceWorker?.ready
+        .then((reg) =>
+          reg.showNotification(`${view.peer.name} is calling`, {
+            body: "Operator call. Answer in the open tab.",
+            tag,
+            requireInteraction: true,
+            icon: view.peer.imageUrl || undefined,
+            data: { notificationId: view.callId, roomId: view.roomId },
+          }),
+        )
+        .catch(() => {});
+    }, 800);
     return () => {
       clearInterval(t);
+      clearTimeout(check);
       document.title = before;
+      void navigator.serviceWorker?.ready
+        .then((reg) => reg.getNotifications({ tag }))
+        .then((shown) => shown.forEach((n) => n.close()))
+        .catch(() => {});
     };
   }, [view?.callId, view?.state.phase]); // eslint-disable-line react-hooks/exhaustive-deps
 

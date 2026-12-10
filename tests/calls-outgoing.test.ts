@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Timestamp } from "firebase/firestore";
 import { busyNow, calleeFromDoc, callLogDocs, directCallData, dndNow, fcmRequest, voipCancel, voipRing } from "@/lib/calls/call-backend";
 import { endText, eventOf, initialState, ownsTheCall, reduce, signalsRemote, statusText, type CallEvent, type CallState } from "@/lib/calls/coordinator";
-import { RINGBACK, RINGTONE } from "@/lib/calls/ringback";
+import { createRingtone, GESTURES, RINGBACK, RINGTONE } from "@/lib/calls/ringback";
 import { sha256Hex } from "@/lib/calls/web-push";
 import { heartbeatVerdict } from "@/lib/calls/heartbeat";
 import { turnFrom } from "@/lib/calls/ice-servers";
@@ -363,6 +363,14 @@ describe("incoming call state machine (engine.dart, WEB-CALL-2)", () => {
     expect(ownsTheCall("declined")).toBe(true);
   });
 
+  it("declined on another device: not missed, tells no one, owns nothing, says so", () => {
+    const { s } = run([{ kind: "incoming" }, { kind: "declinedElsewhere" }, { kind: "teardownDone" }]);
+    expect(s.endReason).toBe("declinedElsewhere");
+    expect(endText(s)).toBe("Declined on another device");
+    expect(signalsRemote("declinedElsewhere")).toBe(false);
+    expect(ownsTheCall("declinedElsewhere")).toBe(false);
+  });
+
   it("accept only while ringing; a late ring timer is ignored", () => {
     const { s, effects } = run([{ kind: "incoming" }, { kind: "accept" }, { kind: "accept" }, { kind: "timerFired", timer: "ring" }]);
     expect(s.phase).toBe("preparing");
@@ -376,6 +384,52 @@ describe("incoming call state machine (engine.dart, WEB-CALL-2)", () => {
 
   it("the claim id is the backend's token hash (sha256 hex)", async () => {
     expect(await sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  });
+
+  it("a ringtone the browser holds back starts on the first click, and stops listening after", async () => {
+    const listeners = new Map<string, () => void>();
+    const g = globalThis as unknown as Record<string, unknown>;
+    const saved = { window: g.window, AudioContext: g.AudioContext };
+    let resumed = 0;
+    class FakeContext {
+      state = "suspended";
+      currentTime = 0;
+      destination = {};
+      resume() {
+        resumed++;
+        this.state = "running";
+        return Promise.resolve();
+      }
+      close() {
+        return Promise.resolve();
+      }
+      createGain() {
+        return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect() {} };
+      }
+      createOscillator() {
+        return { frequency: {}, connect() {}, start() {}, stop() {} };
+      }
+    }
+    g.window = { addEventListener: (k: string, f: () => void) => listeners.set(k, f), removeEventListener: (k: string) => listeners.delete(k) };
+    g.AudioContext = FakeContext;
+    try {
+      let audible = 0;
+      const tone = createRingtone(() => audible++);
+      tone.start();
+      expect(tone.blocked()).toBe(true);
+      expect([...listeners.keys()].sort()).toEqual([...GESTURES].sort());
+      listeners.get("pointerdown")!();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(resumed).toBe(1);
+      expect(tone.blocked()).toBe(false);
+      expect(listeners.size).toBe(0);
+      expect(audible).toBe(1);
+      tone.stop();
+    } finally {
+      g.window = saved.window;
+      g.AudioContext = saved.AudioContext;
+    }
   });
 
   it("the ringtone is not the ringback", () => {

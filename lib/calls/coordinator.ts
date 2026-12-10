@@ -13,7 +13,7 @@ import { iceConfiguration } from "./ice-servers";
 import { P2PTransport, type TransportSignal } from "./p2p-transport";
 
 export type Phase = "idle" | "dialing" | "ringing" | "preparing" | "connecting" | "connected" | "reconnecting" | "ending" | "ended";
-export type EndReason = "localHangup" | "remoteHangup" | "declined" | "missed" | "timeout" | "failed" | "answeredElsewhere";
+export type EndReason = "localHangup" | "remoteHangup" | "declined" | "missed" | "timeout" | "failed" | "answeredElsewhere" | "declinedElsewhere";
 export type Timer = "dial" | "ring" | "prepare" | "connect" | "reconnect";
 
 /** The app's waits (CallTimeouts). */
@@ -38,6 +38,7 @@ export type CallEvent =
   | { kind: "hangup" }
   | { kind: "remoteEnded" }
   | { kind: "answeredElsewhere" }
+  | { kind: "declinedElsewhere" }
   | { kind: "failed"; why: string }
   | { kind: "timerFired"; timer: Timer }
   | { kind: "teardownDone" };
@@ -89,6 +90,8 @@ export function reduce(s: CallState, e: CallEvent): { state: CallState; effects:
       return end(s, s.phase === "ringing" ? "missed" : "remoteHangup");
     case "answeredElsewhere":
       return end(s, "answeredElsewhere");
+    case "declinedElsewhere":
+      return end(s, "declinedElsewhere");
     case "failed":
       return end(s, "failed");
     case "timerFired": {
@@ -114,14 +117,15 @@ export function reduce(s: CallState, e: CallEvent): { state: CallState; effects:
  * decline flashed the incoming-call banner (CALL-07 bug 1). Not when another device of this
  * user answered: that device owns the call.
  */
-export const signalsRemote = (reason: EndReason) => reason !== "remoteHangup" && reason !== "missed" && reason !== "answeredElsewhere";
+export const signalsRemote = (reason: EndReason) =>
+  reason !== "remoteHangup" && reason !== "missed" && reason !== "answeredElsewhere" && reason !== "declinedElsewhere";
 
 /**
  * Whether the end releases the busy flag, deletes the room and logs the call. Never when
  * another device of this user answered: the room and the busy flag (same uid) are that
  * device's live call, and it logs the call.
  */
-export const ownsTheCall = (reason: EndReason) => reason !== "answeredElsewhere";
+export const ownsTheCall = (reason: EndReason) => reason !== "answeredElsewhere" && reason !== "declinedElsewhere";
 
 /** The status line, in the app's words. */
 export function statusText(s: CallState): string {
@@ -157,6 +161,8 @@ export function endText(s: CallState): string | null {
       return s.outgoing && !s.wasConnected ? "Not answered" : null;
     case "answeredElsewhere":
       return "Answered on another device";
+    case "declinedElsewhere":
+      return "Declined on another device";
     default:
       return null;
   }
@@ -203,7 +209,7 @@ export interface CallDeps {
   onView: (v: CallView) => void;
   log?: (s: string) => void;
   /** Ringback (outgoing, while dialing) or ringtone (incoming, while ringing). */
-  tone?: { start(): void; stop(): void };
+  tone?: { start(): void; stop(): void; blocked?(): boolean };
   now?: () => number;
   newId?: () => string;
   getMic?: () => Promise<MediaStream>;
@@ -480,10 +486,11 @@ export class IncomingCall extends WebCall {
           return;
         }
         seen = true;
-        const by = snap.data().answeredBy as { uid?: string; device?: string } | undefined;
+        const by = snap.data().answeredBy as { uid?: string; device?: string; declined?: boolean } | undefined;
         if (by && typeof by === "object") {
-          this.say(`room claimed by ${by.device === "phone" ? "the phone" : "another browser"} while ringing`);
-          this.dispatch({ kind: "answeredElsewhere" });
+          const declined = by.declined === true;
+          this.say(`room ${declined ? "declined" : "claimed"} by ${by.device === "phone" ? "the phone" : "another browser"} while ringing`);
+          this.dispatch({ kind: declined ? "declinedElsewhere" : "answeredElsewhere" });
         }
       },
       (e) => this.say(`room watch failed: ${e.code ?? e}`),
@@ -512,9 +519,9 @@ export class IncomingCall extends WebCall {
   }
 
   /**
-   * Declines. While it rings, the call is claimed first: the backend then stops the user's
-   * other devices ("answered elsewhere": no missed call there), as one decline should; the
-   * end deletes the room, so the caller hears "Not answered".
+   * Declines. While it rings, the call is claimed first, as declined: the backend then stops
+   * the user's other devices ("declined on another device": no missed call there), as one
+   * decline should; the end deletes the room, so the caller hears "Not answered".
    */
   async decline() {
     if (this.state.phase === "ringing") {
@@ -522,7 +529,7 @@ export class IncomingCall extends WebCall {
       try {
         const device = await this.device();
         const won = await Promise.race([
-          this.backend.claim(this.roomId, { device, notificationId: this.callId, callerId: this.peer.uid }),
+          this.backend.claim(this.roomId, { device, notificationId: this.callId, callerId: this.peer.uid, declined: true }),
           new Promise<boolean>((_, no) => setTimeout(() => no(new Error("timed out")), 2000)),
         ]);
         if (!won) {
@@ -537,9 +544,11 @@ export class IncomingCall extends WebCall {
     this.dispatch({ kind: "decline" });
   }
 
-  /** The caller's end push: cancelled (or ended), or another device of this user answered. */
-  remoteEnd(answeredElsewhere: boolean) {
-    this.dispatch(answeredElsewhere ? { kind: "answeredElsewhere" } : { kind: "remoteEnded" });
+  /** The end push: the caller cancelled (or ended), or another device of this user answered or declined. */
+  remoteEnd(elsewhere: "answered" | "declined" | null) {
+    this.dispatch(
+      elsewhere === "answered" ? { kind: "answeredElsewhere" } : elsewhere === "declined" ? { kind: "declinedElsewhere" } : { kind: "remoteEnded" },
+    );
   }
 
   protected logsMissed() {
