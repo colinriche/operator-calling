@@ -80,7 +80,12 @@ export async function postAction(user: Pick<User, "getIdToken">, body: Record<st
 }
 
 /** Opens (or reuses) the calls session for the signed-in website user. */
-export async function openCallsSession(user: User | null = mainAuth.currentUser): Promise<CallsSession> {
+export async function openCallsSession(user?: User | null): Promise<CallsSession> {
+  // A page opened straight after navigation runs before Auth has restored the sign-in.
+  if (user === undefined) {
+    await mainAuth.authStateReady();
+    user = mainAuth.currentUser;
+  }
   if (!user) throw new CallsSessionError("signed_out");
   const r = await postAction(user, { action: "resolveMobileAccount" });
   const account = callsAccountFrom(r.status, r.body, user.uid);

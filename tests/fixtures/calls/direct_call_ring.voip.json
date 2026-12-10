@@ -1,0 +1,41 @@
+{
+  "description": "Direct 1:1 call ringing an iPhone through CallKit (APNs VoIP). `type` is an empty string. Known issue: carries the caller's own FCM token (see CONTRACT.md).",
+  "transport": "voip",
+  "type": "",
+  "producers": [
+    "app: FCMHelper.sendNotification, posted as {voipToken, targetUid, payload} to the sendVoipPush function (or the server's /api/send-voip-push)"
+  ],
+  "consumers": [
+    "iOS: AppDelegate PushKit handler -> CallKit report; app accept handler (direct call)"
+  ],
+  "required": [
+    "callId",
+    "callerName",
+    "handle",
+    "callType",
+    "name",
+    "type",
+    "notificationId",
+    "webrtcRoomId",
+    "userId",
+    "callAction",
+    "timestamp"
+  ],
+  "payload": {
+    "callId": "11111111-1111-4111-8111-111111111111",
+    "callerName": "Ada Caller",
+    "handle": "ada",
+    "callerHandle": "ada",
+    "caller_id": "ada",
+    "callType": "audio",
+    "name": "Ada Caller",
+    "username": "ada",
+    "type": "",
+    "notificationId": "11111111-1111-4111-8111-111111111111",
+    "webrtcRoomId": "22222222-2222-4222-8222-222222222222",
+    "userId": "caller-uid",
+    "fcmToken": "<caller-fcm-token>",
+    "callAction": "join",
+    "timestamp": "<ms>"
+  }
+}

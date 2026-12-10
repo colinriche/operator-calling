@@ -23,6 +23,8 @@ export interface DashboardCallView {
   type: CallKind;
   status: CallStatus;
   sortAt: Date;
+  /** The other person on a direct call (for Call back); absent for group calls and requests. */
+  peerId?: string;
 }
 
 export interface DashboardNotificationView {
@@ -106,6 +108,7 @@ export function callsFromHistory(uid: string, rows: Row[]): DashboardCallView[] 
       type: isGroup ? "Group" : "Call",
       status: connected ? "completed" : outgoing ? "cancelled" : "missed",
       sortAt: startedAt,
+      ...(!isGroup && str(outgoing ? d.calleeId : d.callerId) ? { peerId: str(outgoing ? d.calleeId : d.callerId) } : {}),
     });
   }
   return views;

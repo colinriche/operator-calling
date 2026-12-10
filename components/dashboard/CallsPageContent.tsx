@@ -2,7 +2,10 @@
 
 import { useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Phone } from "lucide-react";
 import { useDashboardData } from "@/hooks/useDashboardData";
+import { useCalls } from "@/components/calls/CallProvider";
+import { Button } from "@/components/ui/button";
 
 const statusColor: Record<string, string> = {
   upcoming: "bg-blue-100 text-blue-800",
@@ -17,6 +20,7 @@ export function CallsPageContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { loading, allCalls } = useDashboardData();
+  const { enabled: canCall, inCall, call: startCall } = useCalls();
 
   const statusFilter = useMemo(() => {
     const value = searchParams.get("status") ?? "all";
@@ -133,6 +137,18 @@ export function CallsPageContent() {
                 <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${statusColor[call.status]}`}>
                   {call.status}
                 </span>
+                {canCall && call.type === "Call" && call.peerId && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={inCall}
+                    data-call-back={call.peerId}
+                    onClick={() => void startCall(call.peerId!, call.name)}
+                  >
+                    <Phone className="w-4 h-4" />
+                    Call back
+                  </Button>
+                )}
               </div>
             </div>
           ))}

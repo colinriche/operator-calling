@@ -6,16 +6,19 @@ import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "firebase/auth";
 import { markSignedOut } from "@/lib/session-cookie";
 import { auth } from "@/lib/firebase";
-import { Phone, LayoutDashboard, User, Users, Bell, Settings, LogOut, PhoneCall, Lock, Megaphone, Shield, Menu } from "lucide-react";
+import { Phone, LayoutDashboard, User, Users, Contact, Bell, Settings, LogOut, PhoneCall, Lock, Megaphone, Shield, Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdminRole } from "@/hooks/useAdminRole";
+import { webCallsEnabled } from "@/lib/calls/flag";
 
 const navItems = [
   { href: "/dashboard", icon: LayoutDashboard, label: "Overview", gated: false },
   { href: "/dashboard/calls", icon: PhoneCall, label: "Calls", gated: true },
+  // Calling from the browser (phase 1): shown only where web calls are on (lib/calls/flag.ts).
+  { href: "/dashboard/people", icon: Contact, label: "People", gated: true, webCalls: true },
   { href: "/dashboard/groups", icon: Users, label: "Groups", gated: true },
   { href: "/dashboard/notifications", icon: Bell, label: "Notifications", gated: false },
   { href: "/dashboard/profile", icon: User, label: "Profile", gated: false },
@@ -57,7 +60,7 @@ export function DashboardNav() {
   function items() {
     return (
       <>
-        {navItems.map(({ href, icon: Icon, label, gated }) => {
+        {navItems.filter((i) => !("webCalls" in i) || webCallsEnabled()).map(({ href, icon: Icon, label, gated }) => {
           const locked = gated && !isLinked;
           if (locked) {
             return (
