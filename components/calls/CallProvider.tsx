@@ -7,6 +7,9 @@
 //
 // Incoming: the service worker passes each call push to the open tabs. One tab rings (a Web
 // Lock per call; the tab in front tries first), with Answer and Decline in the bar.
+// With no tab open (phase 3), the service worker's notification opens /dashboard/calls with
+// the call in its query: the page checks the call still rings, then rings (or answers, from
+// the notification's Answer button); a call that is over shows why ("Missed call").
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -16,7 +19,8 @@ import { openCallsSession, CallsSessionError, type CallsSession } from "@/lib/ca
 import { CallBackend } from "@/lib/calls/call-backend";
 import { IncomingCall, OutgoingCall, type CallView, type WebCall } from "@/lib/calls/coordinator";
 import { createRingback, createRingtone } from "@/lib/calls/ringback";
-import { decodeCallPush, ringIsStale } from "@/lib/calls/push";
+import { decodeCallPush, openedRingFrom, openedVerdict, ringIsStale, type OpenedRing } from "@/lib/calls/push";
+import { doc, getDoc } from "firebase/firestore";
 import { browserDevice, onCallPushMessage, rememberedEnabled } from "@/lib/calls/web-push";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,6 +45,18 @@ function sessionText(e: unknown): string {
   return "Couldn't start the call just now. Please try again.";
 }
 
+/** Answers [c], saying what stopped it (a refused microphone, a transport that would not start). */
+async function acceptWithToasts(c: IncomingCall) {
+  const r = await c.accept();
+  if (r === "microphone") {
+    toast("Operator can't use your microphone", { description: "Allow the microphone for this site in your browser's settings, then call again." });
+  } else if (r === "transport") {
+    toast("Couldn't start the call just now. Please try again.");
+  }
+}
+
+const OPENED_TEXT = { missed: "Missed call", answeredElsewhere: "Answered on another device", declinedElsewhere: "Declined on another device" } as const;
+
 function clock(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   const m = Math.floor(s / 60);
@@ -57,6 +73,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const ringtone = useRef<ReturnType<typeof createRingtone> | null>(null);
   const starting = useRef(false);
   const dismiss = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A call opened from the notification: its call id (no second notification for it), and
+  // what to say when it was already over.
+  const opened = useRef<string | null>(null);
+  const [notice, setNotice] = useState<{ name: string; imageUrl?: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   useEffect(() => {
     if (!view || view.state.phase === "ended") return;
@@ -165,7 +190,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (!enabled || !rememberedEnabled()) return;
     const log = process.env.NODE_ENV !== "production" ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
 
-    const ringHere = async (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>) => {
+    const ringHere = async (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>, answerNow = false) => {
       let session: CallsSession;
       try {
         session = await openCallsSession();
@@ -192,6 +217,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       current.current = c;
       (window as unknown as { __operatorCall?: WebCall }).__operatorCall = c;
       c.ring();
+      if (answerNow) {
+        log?.(`incoming ${p.callId.slice(0, 8)}: answered from the notification`);
+        void acceptWithToasts(c);
+      }
       // Held until this call is over, so no other tab rings for it.
       await new Promise<void>((done) => ended.current.set(p.callId, done));
     };
@@ -212,23 +241,74 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         log?.(`incoming ${p.callId.slice(0, 8)} not rung: stale`);
         return;
       }
-      const ring = () => ringHere(p);
+      ringOnce(p, false);
+    };
+
+    // One tab rings: a Web Lock per call; the tab in front tries first, a hidden tab waits.
+    const ringOnce = (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>, answerNow: boolean) => {
       const locks = (navigator as Navigator & { locks?: LockManager }).locks;
-      // The tab in front tries first; a hidden tab waits a moment.
       const wait = document.visibilityState === "visible" ? 0 : 400;
       setTimeout(() => {
         if (locks) {
           void locks.request(`operator-ring-${p.callId}`, { ifAvailable: true }, async (lock) => {
             if (!lock) return log?.(`incoming ${p.callId.slice(0, 8)}: another tab rings`);
-            await ring();
+            await ringHere(p, answerNow);
           });
         } else if (document.visibilityState === "visible") {
           // No Web Locks: only a tab in front rings.
-          void ring();
+          void ringHere(p, answerNow);
         }
       }, wait);
     };
-    return onCallPushMessage(onPush);
+
+    // Opened from the notification (no tab was open): check the call still rings first.
+    const openFromNotification = async (r: OpenedRing) => {
+      opened.current = r.callId;
+      const id = r.callId.slice(0, 8);
+      log?.(`incoming ${id}: opened from the notification${r.answer ? " (Answer)" : ""}`);
+      let verdict: ReturnType<typeof openedVerdict>;
+      try {
+        const session = await openCallsSession();
+        const snap = await getDoc(doc(session.db, "room", r.roomId));
+        verdict = openedVerdict(snap.exists() ? snap.data() : null, r.sentAt, Date.now());
+      } catch (e) {
+        log?.(`incoming ${id}: could not check the call (${e}): not rung`);
+        verdict = "missed";
+      }
+      if (verdict !== "ring") {
+        log?.(`incoming ${id}: over before it was opened (${verdict})`);
+        setNotice({ name: r.callerName, imageUrl: r.callerImageUrl, text: OPENED_TEXT[verdict] });
+        return;
+      }
+      ringOnce(
+        { kind: "ring", callId: r.callId, roomId: r.roomId, callerId: r.callerId, callerName: r.callerName, callerImageUrl: r.callerImageUrl, callType: "audio", sentAt: r.sentAt },
+        r.answer,
+      );
+    };
+    const q = new URLSearchParams(window.location.search);
+    const fromNote = openedRingFrom(q);
+    if (fromNote) {
+      // Once: a reload must not ring it again.
+      for (const k of ["incoming", "room", "from", "name", "img", "at", "answer"]) q.delete(k);
+      window.history.replaceState(null, "", window.location.pathname + (q.size ? `?${q}` : ""));
+      void openFromNotification(fromNote);
+    }
+
+    // The notification's Answer while this tab already rings for that call.
+    const onAnswer = (e: MessageEvent) => {
+      const m = e.data as { source?: string; answer?: string } | null;
+      const c = current.current;
+      if (m?.source === "operator-calls" && m.answer && c instanceof IncomingCall && c.callId === m.answer && c.view().state.phase === "ringing") {
+        log?.(`incoming ${m.answer.slice(0, 8)}: answered from the notification`);
+        void acceptWithToasts(c);
+      }
+    };
+    navigator.serviceWorker?.addEventListener("message", onAnswer);
+    const off = onCallPushMessage(onPush);
+    return () => {
+      off();
+      navigator.serviceWorker?.removeEventListener("message", onAnswer);
+    };
   }, [enabled, onView]);
 
   // The ring lock goes when the call is over; the title says who is calling while it rings.
@@ -250,6 +330,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     // the service worker's. Closed when the ring stops.
     const tag = `operator-call-${view.callId}`;
     const check = setTimeout(() => {
+      // Not for a call the user just opened from a notification.
+      if (opened.current === view.callId) return;
       if (!ringtone.current?.blocked?.() || document.visibilityState !== "visible") return;
       if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
       if (process.env.NODE_ENV !== "production") console.info(`[OpCall] incoming ${view.callId.slice(0, 8)}: ringtone held back until the page is clicked: notification shown`);
@@ -278,13 +360,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   const answer = useCallback(async () => {
     const c = current.current;
-    if (!(c instanceof IncomingCall)) return;
-    const r = await c.accept();
-    if (r === "microphone") {
-      toast("Operator can't use your microphone", { description: "Allow the microphone for this site in your browser's settings, then call again." });
-    } else if (r === "transport") {
-      toast("Couldn't start the call just now. Please try again.");
-    }
+    if (c instanceof IncomingCall) await acceptWithToasts(c);
   }, []);
 
   const ctx = useMemo<CallsContext>(() => ({ enabled, inCall: !!view, call }), [enabled, view, call]);
@@ -295,6 +371,29 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={ctx}>
       {children}
       <audio ref={audio} autoPlay playsInline className="hidden" />
+      {!view && notice && (
+        <div data-call-notice role="status" aria-live="polite" className="fixed inset-x-0 bottom-0 z-50 px-4 pb-4 md:pl-72">
+          <div className="mx-auto flex max-w-3xl items-center gap-4 rounded-2xl border border-border/60 bg-card p-4 shadow-lg">
+            {notice.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={notice.imageUrl} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" />
+            ) : (
+              <div className="w-10 h-10 rounded-full gradient-gold flex items-center justify-center text-primary-foreground font-heading font-bold text-sm shrink-0">
+                {notice.name[0]}
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="font-semibold text-sm text-foreground truncate">{notice.name}</p>
+              <p className="text-xs text-muted-foreground" data-call-notice-text>
+                {notice.text}
+              </p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => setNotice(null)}>
+              OK
+            </Button>
+          </div>
+        </div>
+      )}
       {view && (
         <div
           data-call-bar

@@ -45,3 +45,60 @@ export function ringIsStale(p: { sentAt: number }, now: number): boolean {
   if (!p.sentAt) return false;
   return now - p.sentAt > RING_FRESH_MS || p.sentAt - now > RING_FRESH_MS;
 }
+
+// ---- phase 3: a ring opened from the notification (no tab was open) ----------------------------
+
+/** How long a direct call rings (the app's ring timer): a notification older than this is stale. */
+export const RING_MS = 60_000;
+
+/** What the service worker's notification passes to the page it opens (URL query). */
+export interface OpenedRing {
+  callId: string;
+  roomId: string;
+  callerId: string;
+  callerName: string;
+  callerImageUrl?: string;
+  sentAt: number;
+  /** The notification's Answer button: answer on arrival. */
+  answer: boolean;
+}
+
+/** The page's query for [ring] (the service worker builds the same: keep in step). */
+export function openedRingQuery(r: OpenedRing): string {
+  const q = new URLSearchParams({ incoming: r.callId, room: r.roomId, from: r.callerId, name: r.callerName, at: String(r.sentAt) });
+  if (r.callerImageUrl) q.set("img", r.callerImageUrl);
+  if (r.answer) q.set("answer", "1");
+  return q.toString();
+}
+
+/** The ring a page was opened for, or null when its query is not one. */
+export function openedRingFrom(q: URLSearchParams): OpenedRing | null {
+  const callId = q.get("incoming") ?? "", roomId = q.get("room") ?? "", callerId = q.get("from") ?? "";
+  if (!callId || !roomId || !callerId) return null;
+  const sentAt = Number(q.get("at"));
+  const img = q.get("img");
+  return {
+    callId,
+    roomId,
+    callerId,
+    callerName: q.get("name") || "Someone",
+    ...(img && /^https:\/\//.test(img) ? { callerImageUrl: img } : {}),
+    sentAt: Number.isFinite(sentAt) ? sentAt : 0,
+    answer: q.get("answer") === "1",
+  };
+}
+
+export type OpenedVerdict = "ring" | "missed" | "answeredElsewhere" | "declinedElsewhere";
+
+/**
+ * Whether a call opened from a notification still rings: its room is there, nobody has
+ * claimed it, and the ring is under a minute old. A notification can outlive its call (the end
+ * push lost, or opened late), so the page checks before it rings or answers.
+ */
+export function openedVerdict(room: Record<string, unknown> | null, sentAt: number, now: number): OpenedVerdict {
+  if (!room) return "missed";
+  const by = room.answeredBy as { declined?: unknown } | undefined;
+  if (by && typeof by === "object") return by.declined === true ? "declinedElsewhere" : "answeredElsewhere";
+  if (sentAt && now - sentAt > RING_MS) return "missed";
+  return "ring";
+}
