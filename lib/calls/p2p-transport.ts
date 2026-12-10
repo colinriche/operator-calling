@@ -20,7 +20,7 @@ import {
 import { Heartbeat } from "./heartbeat";
 import { candidateDoc, decideRoom, iceUfrag, newProgress, roomDocFrom } from "./room-protocol";
 
-export type TransportSignal = "ready" | "answered" | "connected" | "lost" | "restored" | "remoteEnded" | "peerLost";
+export type TransportSignal = "ready" | "answered" | "connected" | "lost" | "restored" | "remoteEnded" | "peerLost" | "answeredElsewhere";
 
 export interface P2POptions {
   db: Firestore;
@@ -36,6 +36,11 @@ export interface P2POptions {
   /** The microphone (tests pass a fake). */
   getMic?: () => Promise<MediaStream>;
   restartEveryMs?: number;
+  /**
+   * Callee: claims the call before the first answer (WEB-CALL-2). False: another device of
+   * this user won, so this side does not answer ("answeredElsewhere").
+   */
+  claim?: () => Promise<boolean>;
 }
 
 export class P2PTransport {
@@ -142,7 +147,19 @@ export class P2PTransport {
           this.say("room deleted: the other side ended");
           return this.emit("remoteEnded");
         case "answerOffer": {
+          // Marked before any await: a later snapshot must not answer this offer again.
           this.progress.appliedRemoteSdp = action.offer.sdp;
+          if (!action.restart && this.o.claim) {
+            let won = true;
+            try {
+              won = await this.o.claim();
+            } catch (e) {
+              // As the app: a claim that cannot be written (offline, old rules) answers anyway.
+              this.say(`claim failed (${e instanceof Error ? e.message : e}): answering anyway`);
+            }
+            if (this.closed) return;
+            if (!won) return this.emit("answeredElsewhere");
+          }
           await pc.setRemoteDescription(action.offer as RTCSessionDescriptionInit);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);

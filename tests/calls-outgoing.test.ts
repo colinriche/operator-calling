@@ -3,7 +3,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { Timestamp } from "firebase/firestore";
 import { busyNow, calleeFromDoc, callLogDocs, directCallData, dndNow, fcmRequest, voipCancel, voipRing } from "@/lib/calls/call-backend";
-import { endText, eventOf, initialState, reduce, signalsRemote, statusText, type CallEvent, type CallState } from "@/lib/calls/coordinator";
+import { endText, eventOf, initialState, ownsTheCall, reduce, signalsRemote, statusText, type CallEvent, type CallState } from "@/lib/calls/coordinator";
+import { RINGBACK, RINGTONE } from "@/lib/calls/ringback";
+import { sha256Hex } from "@/lib/calls/web-push";
 import { heartbeatVerdict } from "@/lib/calls/heartbeat";
 import { turnFrom } from "@/lib/calls/ice-servers";
 import { candidateDoc, decideRoom, iceUfrag, newProgress, roomDocFrom } from "@/lib/calls/room-protocol";
@@ -217,7 +219,7 @@ describe("outgoing call state machine (engine.dart)", () => {
 
   it("dial → answered → connected, with the app's timers", () => {
     const { s, effects } = run([{ kind: "dial" }, { kind: "remoteAnswered" }, { kind: "mediaConnected" }]);
-    expect(s).toEqual({ phase: "connected", wasConnected: true });
+    expect(s).toEqual({ phase: "connected", wasConnected: true, outgoing: true });
     expect(effects).toEqual([
       { kind: "start", timer: "dial" },
       { kind: "cancel", timer: "dial" },
@@ -279,7 +281,8 @@ describe("outgoing call state machine (engine.dart)", () => {
     expect(eventOf("answered")).toEqual({ kind: "remoteAnswered" });
     expect(eventOf("restored")).toEqual({ kind: "mediaConnected" });
     expect(eventOf("peerLost")).toEqual({ kind: "failed", why: "partner heartbeat lost" });
-    expect(eventOf("ready")).toBeNull();
+    expect(eventOf("ready")).toEqual({ kind: "transportReady" });
+    expect(eventOf("answeredElsewhere")).toEqual({ kind: "answeredElsewhere" });
   });
 });
 
@@ -306,5 +309,77 @@ describe("People and Call back", () => {
       { id: "3", data: { callId: "c3", callerId: "me", participants: ["me", ""], startedAt: at, status: "completed" } },
     ]);
     expect(views.map((v) => v.peerId)).toEqual(["bea", "ann", undefined]);
+  });
+});
+
+describe("incoming call state machine (engine.dart, WEB-CALL-2)", () => {
+  const run = (events: CallEvent[]) => {
+    let s: CallState = initialState(false);
+    const effects = [];
+    for (const e of events) {
+      const r = reduce(s, e);
+      s = r.state;
+      effects.push(...r.effects);
+    }
+    return { s, effects };
+  };
+
+  it("ring → answer → ready → connected, with the app's timers and words", () => {
+    const ringing = run([{ kind: "incoming" }]);
+    expect(statusText(ringing.s)).toBe("Incoming call");
+    const { s, effects } = run([{ kind: "incoming" }, { kind: "accept" }, { kind: "transportReady" }, { kind: "mediaConnected" }]);
+    expect(s).toEqual({ phase: "connected", wasConnected: true, outgoing: false });
+    expect(effects).toEqual([
+      { kind: "start", timer: "ring" },
+      { kind: "cancel", timer: "ring" },
+      { kind: "start", timer: "prepare" },
+      { kind: "cancel", timer: "prepare" },
+      { kind: "start", timer: "connect" },
+      { kind: "cancel", timer: "connect" },
+    ]);
+  });
+
+  it("decline while ringing is a decline and tells the caller; after answering it is a hangup", () => {
+    const d = run([{ kind: "incoming" }, { kind: "decline" }]);
+    expect(d.s.endReason).toBe("declined");
+    expect(signalsRemote("declined")).toBe(true);
+    expect(run([{ kind: "incoming" }, { kind: "accept" }, { kind: "hangup" }]).s.endReason).toBe("localHangup");
+  });
+
+  it("the caller gives up, or the ring times out: missed, nothing pushed back", () => {
+    expect(run([{ kind: "incoming" }, { kind: "remoteEnded" }]).s.endReason).toBe("missed");
+    expect(run([{ kind: "incoming" }, { kind: "timerFired", timer: "ring" }]).s.endReason).toBe("missed");
+    expect(signalsRemote("missed")).toBe(false);
+  });
+
+  it("answered on another device: stops, says so, and leaves the call to that device", () => {
+    for (const before of [[{ kind: "incoming" }], [{ kind: "incoming" }, { kind: "accept" }]] as CallEvent[][]) {
+      const { s } = run([...before, { kind: "answeredElsewhere" }, { kind: "teardownDone" }]);
+      expect(s.endReason).toBe("answeredElsewhere");
+      expect(statusText(s)).toBe("Answered on another device");
+    }
+    expect(signalsRemote("answeredElsewhere")).toBe(false);
+    expect(ownsTheCall("answeredElsewhere")).toBe(false);
+    expect(ownsTheCall("declined")).toBe(true);
+  });
+
+  it("accept only while ringing; a late ring timer is ignored", () => {
+    const { s, effects } = run([{ kind: "incoming" }, { kind: "accept" }, { kind: "accept" }, { kind: "timerFired", timer: "ring" }]);
+    expect(s.phase).toBe("preparing");
+    expect(effects.filter((e) => e.kind === "ignored")).toHaveLength(2);
+  });
+
+  it("an answered call that never connects fails ('Call failed'), not 'No answer'", () => {
+    const { s } = run([{ kind: "incoming" }, { kind: "accept" }, { kind: "timerFired", timer: "prepare" }, { kind: "teardownDone" }]);
+    expect(statusText(s)).toBe("Call failed");
+  });
+
+  it("the claim id is the backend's token hash (sha256 hex)", async () => {
+    expect(await sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  });
+
+  it("the ringtone is not the ringback", () => {
+    expect(RINGTONE.freqs).not.toEqual(RINGBACK.freqs);
+    expect(RINGTONE.gain).toBeGreaterThan(RINGBACK.gain);
   });
 });

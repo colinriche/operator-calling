@@ -1,18 +1,23 @@
 "use client";
 
-// Calls from the website (operator repo: docs/WEB_CALLING_PLAN.md, phase 1: outgoing).
-// One call at a time, kept while the user moves around the dashboard: the call bar docks at
-// the bottom of every dashboard page. Refusals are worded as the app words them
-// (social_common.dart callPerson).
+// Calls from the website (operator repo: docs/WEB_CALLING_PLAN.md; phase 1 outgoing, phase 2
+// incoming with the tab open). One call at a time, kept while the user moves around the
+// dashboard: the call bar docks at the bottom of every dashboard page. Refusals are worded as
+// the app words them (social_common.dart callPerson).
+//
+// Incoming: the service worker passes each call push to the open tabs. One tab rings (a Web
+// Lock per call; the tab in front tries first), with Answer and Decline in the bar.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Mic, MicOff, PhoneOff } from "lucide-react";
+import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import { webCallsEnabled } from "@/lib/calls/flag";
 import { openCallsSession, CallsSessionError, type CallsSession } from "@/lib/calls/session";
 import { CallBackend } from "@/lib/calls/call-backend";
-import { OutgoingCall, type CallView } from "@/lib/calls/coordinator";
-import { createRingback } from "@/lib/calls/ringback";
+import { IncomingCall, OutgoingCall, type CallView, type WebCall } from "@/lib/calls/coordinator";
+import { createRingback, createRingtone } from "@/lib/calls/ringback";
+import { decodeCallPush, ringIsStale } from "@/lib/calls/push";
+import { browserDevice, onCallPushMessage, rememberedEnabled } from "@/lib/calls/web-push";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -48,7 +53,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const [dnd, setDnd] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const audio = useRef<HTMLAudioElement>(null);
-  const current = useRef<OutgoingCall | null>(null);
+  const current = useRef<WebCall | null>(null);
   const starting = useRef(false);
   const dismiss = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -59,8 +64,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   }, [view]);
 
   // Closing the tab mid-call: hang up, so the other side is not left waiting for the heartbeat.
+  // Not while it rings: the user's phone may still answer.
   useEffect(() => {
-    const onUnload = () => current.current?.hangup();
+    const onUnload = () => {
+      if (current.current?.view().state.phase !== "ringing") current.current?.hangup();
+    };
     window.addEventListener("pagehide", onUnload);
     return () => window.removeEventListener("pagehide", onUnload);
   }, []);
@@ -125,14 +133,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             remoteAudio: audio.current!,
             onView,
             log,
-            ringback: createRingback(),
+            tone: createRingback(),
           },
           checked.callee,
         );
         current.current = c;
         // For the rig (dev only): the live call, to read its audio stats.
         if (process.env.NODE_ENV !== "production" || enabled) {
-          (window as unknown as { __operatorCall?: OutgoingCall }).__operatorCall = c;
+          (window as unknown as { __operatorCall?: WebCall }).__operatorCall = c;
         }
         setView(c.view());
         const started = await c.start();
@@ -150,8 +158,110 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     [enabled, onView],
   );
 
+  // Incoming calls (phase 2): only in a browser that turned calls on (Settings).
+  const ended = useRef(new Map<string, () => void>());
+  useEffect(() => {
+    if (!enabled || !rememberedEnabled()) return;
+    const log = process.env.NODE_ENV !== "production" ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
+
+    const ringHere = async (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>) => {
+      let session: CallsSession;
+      try {
+        session = await openCallsSession();
+      } catch (e) {
+        log?.(`incoming ${p.callId.slice(0, 8)} not rung: no calls session (${e})`);
+        return;
+      }
+      if (current.current || starting.current) {
+        log?.(`incoming ${p.callId.slice(0, 8)} not rung: already in a call`);
+        return;
+      }
+      const backend = new CallBackend(session.db, session.uid, session.idToken, (s) => log?.(s));
+      const c = new IncomingCall(
+        { db: session.db, myUid: session.uid, idToken: session.idToken, remoteAudio: audio.current!, onView, log, tone: createRingtone() },
+        {
+          callId: p.callId,
+          roomId: p.roomId,
+          caller: { uid: p.callerId, name: p.callerName, username: p.callerUsername, imageUrl: p.callerImageUrl, hasVoip: false },
+        },
+        () => browserDevice(session),
+        () => backend.hasPhone(),
+      );
+      current.current = c;
+      (window as unknown as { __operatorCall?: WebCall }).__operatorCall = c;
+      c.ring();
+      // Held until this call is over, so no other tab rings for it.
+      await new Promise<void>((done) => ended.current.set(p.callId, done));
+    };
+
+    const onPush = (data: Record<string, string>) => {
+      const p = decodeCallPush(data);
+      if (p.kind === "end") {
+        const c = current.current;
+        if (c instanceof IncomingCall && c.callId === p.callId) {
+          log?.(`end push for ${p.callId.slice(0, 8)}${p.answeredElsewhere ? ": answered on another device" : ""}`);
+          c.remoteEnd(p.answeredElsewhere);
+        }
+        return;
+      }
+      if (p.kind !== "ring") return;
+      if (ringIsStale(p, Date.now())) {
+        log?.(`incoming ${p.callId.slice(0, 8)} not rung: stale`);
+        return;
+      }
+      const ring = () => ringHere(p);
+      const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+      // The tab in front tries first; a hidden tab waits a moment.
+      const wait = document.visibilityState === "visible" ? 0 : 400;
+      setTimeout(() => {
+        if (locks) {
+          void locks.request(`operator-ring-${p.callId}`, { ifAvailable: true }, async (lock) => {
+            if (!lock) return log?.(`incoming ${p.callId.slice(0, 8)}: another tab rings`);
+            await ring();
+          });
+        } else if (document.visibilityState === "visible") {
+          // No Web Locks: only a tab in front rings.
+          void ring();
+        }
+      }, wait);
+    };
+    return onCallPushMessage(onPush);
+  }, [enabled, onView]);
+
+  // The ring lock goes when the call is over; the title says who is calling while it rings.
+  useEffect(() => {
+    if (!view) return;
+    if (view.state.phase === "ended") {
+      ended.current.get(view.callId)?.();
+      ended.current.delete(view.callId);
+    }
+    if (view.state.phase !== "ringing") return;
+    const before = document.title;
+    let on = false;
+    const t = setInterval(() => {
+      on = !on;
+      document.title = on ? `${view.peer.name} is calling` : before;
+    }, 1000);
+    return () => {
+      clearInterval(t);
+      document.title = before;
+    };
+  }, [view?.callId, view?.state.phase]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const answer = useCallback(async () => {
+    const c = current.current;
+    if (!(c instanceof IncomingCall)) return;
+    const r = await c.accept();
+    if (r === "microphone") {
+      toast("Operator can't use your microphone", { description: "Allow the microphone for this site in your browser's settings, then call again." });
+    } else if (r === "transport") {
+      toast("Couldn't start the call just now. Please try again.");
+    }
+  }, []);
+
   const ctx = useMemo<CallsContext>(() => ({ enabled, inCall: !!view, call }), [enabled, view, call]);
-  const live = view && view.state.phase !== "ended" && view.state.phase !== "ending";
+  const live = view && view.state.phase !== "ended" && view.state.phase !== "ending" && view.state.phase !== "ringing";
+  const ringing = view?.state.phase === "ringing";
 
   return (
     <Ctx.Provider value={ctx}>
@@ -162,21 +272,39 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           data-call-bar
           data-call-phase={view.state.phase}
           data-call-status={view.status}
+          data-call-direction={view.outgoing ? "outgoing" : "incoming"}
           role="status"
           aria-live="polite"
           className="fixed inset-x-0 bottom-0 z-50 px-4 pb-4 md:pl-72"
         >
           <div className="mx-auto flex max-w-3xl items-center gap-4 rounded-2xl border border-border/60 bg-card p-4 shadow-lg">
-            <div className="w-10 h-10 rounded-full gradient-gold flex items-center justify-center text-primary-foreground font-heading font-bold text-sm shrink-0">
-              {view.callee.name[0]}
-            </div>
+            {view.peer.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={view.peer.imageUrl} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" />
+            ) : (
+              <div className="w-10 h-10 rounded-full gradient-gold flex items-center justify-center text-primary-foreground font-heading font-bold text-sm shrink-0">
+                {view.peer.name[0]}
+              </div>
+            )}
             <div className="flex-1 min-w-0">
-              <p className="font-semibold text-sm text-foreground truncate">{view.callee.name}</p>
+              <p className="font-semibold text-sm text-foreground truncate" data-call-name>
+                {view.peer.name}
+              </p>
               <p className="text-xs text-muted-foreground" data-call-status-text>
                 {view.status}
                 {view.state.phase === "connected" && view.connectedAt ? ` · ${clock(now - view.connectedAt)}` : ""}
               </p>
             </div>
+            {ringing && (
+              <>
+                <Button variant="destructive" size="icon" aria-label="Decline" data-call-decline onClick={() => void (current.current as IncomingCall | null)?.decline()}>
+                  <PhoneOff className="w-4 h-4" />
+                </Button>
+                <Button size="icon" aria-label="Answer" data-call-answer className="bg-green-600 text-white hover:bg-green-700" onClick={() => void answer()}>
+                  <Phone className="w-4 h-4" />
+                </Button>
+              </>
+            )}
             {live && (
               <>
                 <Button

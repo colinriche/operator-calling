@@ -118,6 +118,29 @@ export async function disableBrowserCalls(session: CallsSession): Promise<void> 
   }
 }
 
+/** sha256 hex, as the backend's tokenHash. */
+export async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+let deviceCache: Promise<string> | null = null;
+
+/**
+ * This browser's claim id (`web:<sha256 of its push token>`, as registerWebPushToken returns
+ * it). The backend leaves the claiming device out of the "answered elsewhere" push, so the
+ * id must be exactly the registered token's hash.
+ */
+export function browserDevice(session: CallsSession): Promise<string> {
+  deviceCache ??= pushToken(session)
+    .then(async (t) => `web:${await sha256Hex(t)}`)
+    .catch((e) => {
+      deviceCache = null;
+      throw e;
+    });
+  return deviceCache;
+}
+
 /** Pushes the service worker passes to open tabs. Returns the unsubscribe. */
 export function onCallPushMessage(handler: (data: Record<string, string>) => void): () => void {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return () => {};

@@ -11,6 +11,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -304,16 +305,43 @@ export class CallBackend {
     return r.status === 200;
   }
 
-  /** The end push; a VoIP cancel too when the call never connected (the phone may still ring). */
-  async signalEnd(callee: Callee, callId: string, roomId: string, connected: boolean): Promise<void> {
-    const data = await this.push(callee, "end", callId, roomId);
-    if (callee.hasVoip) this.log(`end push: VoIP cancel ${connected ? "not needed" : "sent (never connected)"}`);
-    if (callee.hasVoip && !connected) {
-      const r = await this.post("sendVoipPush", { voipToken: "", targetUid: callee.uid, payload: voipCancel(data) });
+  /**
+   * The end push to the other person; a VoIP cancel too when this side called and the call
+   * never connected (their iPhone may still ring). A callee never sends a VoIP cancel.
+   */
+  async signalEnd(peer: Callee, callId: string, roomId: string, how: { connected: boolean; outgoing: boolean }): Promise<void> {
+    const data = await this.push(peer, "end", callId, roomId);
+    const cancel = peer.hasVoip && how.outgoing && !how.connected;
+    if (peer.hasVoip && how.outgoing) this.log(`end push: VoIP cancel ${cancel ? "sent (never connected)" : "not needed"}`);
+    if (cancel) {
+      const r = await this.post("sendVoipPush", { voipToken: "", targetUid: peer.uid, payload: voipCancel(data) });
       if (r.status !== 200) this.log(`VoIP cancel HTTP ${r.status}`);
     }
-    const r = await this.post("sendFcmMessage", fcmRequest(data, callee.uid));
+    const r = await this.post("sendFcmMessage", fcmRequest(data, peer.uid));
     if (r.status !== 200) throw new Error(`end push HTTP ${r.status}`);
+  }
+
+  /**
+   * Claims an incoming call for this browser before answering (WEB-CALL-2): the user's phone
+   * and browsers may all ring and the first claim wins. True when this device holds the claim
+   * (now or already); false when another device does. The rules allow the claim once.
+   */
+  async claim(roomId: string, c: { device: string; notificationId: string; callerId: string }): Promise<boolean> {
+    const ref = doc(this.db, "room", roomId);
+    return runTransaction(this.db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error("room gone");
+      const by = snap.data().answeredBy as { uid?: string; device?: string } | undefined;
+      if (by && typeof by === "object") return by.uid === this.myUid && by.device === c.device;
+      tx.update(ref, { answeredBy: { uid: this.myUid, device: c.device, at: serverTimestamp(), notificationId: c.notificationId, callerId: c.callerId } });
+      return true;
+    });
+  }
+
+  /** Whether this user has a phone that rings (it then logs a missed call, not the browser). */
+  async hasPhone(): Promise<boolean> {
+    const me = await this.me();
+    return me.hasPushToken === true;
   }
 
   async markBusy(roomId: string): Promise<void> {
@@ -322,17 +350,29 @@ export class CallBackend {
 
   /** Clears the busy flag (unless another call took it) and deletes the room. */
   async release(callId: string, roomId: string): Promise<void> {
-    const ref = doc(this.db, "user", this.myUid);
-    const current = (await getDoc(ref)).data()?.currentCallId;
-    if (current == null || current === roomId || current === callId) {
-      await updateDoc(ref, { inCall: false, currentCallId: null, callStartedAt: null });
-    }
-    if (!roomId) return;
-    const room = doc(this.db, "room", roomId);
-    for (const sub of ["callerCandidates", "calleeCandidates"]) {
-      for (const d of (await getDocs(collection(room, sub))).docs) await deleteDoc(d.ref);
-    }
-    await deleteDoc(room);
+    const busy = (async () => {
+      const ref = doc(this.db, "user", this.myUid);
+      const current = (await getDoc(ref)).data()?.currentCallId;
+      if (current == null || current === roomId || current === callId) {
+        await updateDoc(ref, { inCall: false, currentCallId: null, callStartedAt: null });
+      }
+    })();
+    const room = (async () => {
+      if (!roomId) return;
+      // The room first: the other side ends the moment it goes. Its candidates after (a
+      // subcollection outlives its parent document), in parallel.
+      const ref = doc(this.db, "room", roomId);
+      const t0 = Date.now();
+      // A one-write transaction commits at once; a plain delete waits for the write stream,
+      // which a call that never connected has not opened yet (about 2 s after a decline).
+      await runTransaction(this.db, async (tx) => {
+        tx.delete(ref);
+      });
+      this.log(`room deleted (${Date.now() - t0} ms)`);
+      const subs = await Promise.all(["callerCandidates", "calleeCandidates"].map((sub) => getDocs(collection(ref, sub))));
+      await Promise.all(subs.flatMap((q) => q.docs.map((d) => deleteDoc(d.ref))));
+    })();
+    await Promise.all([busy, room]);
   }
 
   async writeCallLog(c: EndedCall): Promise<void> {
