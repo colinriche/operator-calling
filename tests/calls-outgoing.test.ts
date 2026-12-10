@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { Timestamp } from "firebase/firestore";
 import { busyNow, calleeFromDoc, callLogDocs, directCallData, dndNow, fcmRequest, voipCancel, voipRing } from "@/lib/calls/call-backend";
-import { endText, eventOf, initialState, ownsTheCall, reduce, signalsRemote, statusText, type CallEvent, type CallState } from "@/lib/calls/coordinator";
+import { endText, eventOf, initialState, ownsTheCall, reduce, signalsRemote, startFailure, statusText, type CallEvent, type CallState } from "@/lib/calls/coordinator";
 import { createRingtone, GESTURES, RINGBACK, RINGTONE } from "@/lib/calls/ringback";
 import { sha256Hex } from "@/lib/calls/web-push";
 import { heartbeatVerdict } from "@/lib/calls/heartbeat";
@@ -339,6 +339,12 @@ describe("incoming call state machine (engine.dart, WEB-CALL-2)", () => {
     ]);
   });
 
+  it("media up before the answer is written: the transport's repeated report connects (phone browsers)", () => {
+    // The early report is ignored; p2p-transport gives it again straight after "ready".
+    const { s } = run([{ kind: "incoming" }, { kind: "accept" }, { kind: "mediaConnected" }, { kind: "transportReady" }, { kind: "mediaConnected" }]);
+    expect(s.phase).toBe("connected");
+  });
+
   it("decline while ringing is a decline and tells the caller; after answering it is a hangup", () => {
     const d = run([{ kind: "incoming" }, { kind: "decline" }]);
     expect(d.s.endReason).toBe("declined");
@@ -430,6 +436,15 @@ describe("incoming call state machine (engine.dart, WEB-CALL-2)", () => {
       g.window = saved.window;
       g.AudioContext = saved.AudioContext;
     }
+  });
+
+  it("a microphone in use by another app is told apart from a refused one", () => {
+    const err = (name: string) => Object.assign(new Error("x"), { name });
+    expect(startFailure(err("NotAllowedError"))).toBe("microphone");
+    expect(startFailure(err("NotFoundError"))).toBe("microphone");
+    expect(startFailure(err("NotReadableError"))).toBe("microphoneBusy");
+    expect(startFailure(err("TypeError"))).toBe("transport");
+    expect(startFailure("nope")).toBe("transport");
   });
 
   it("the ringtone is not the ringback", () => {

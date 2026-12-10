@@ -43,6 +43,9 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     images: ["/og-default.jpg"],
   },
+  // Added to a phone's Home Screen (app/manifest.ts): the icon and name it shows there.
+  appleWebApp: { capable: true, title: "Operator", statusBarStyle: "default" },
+  icons: { apple: "/icons/apple-touch-icon.png" },
 };
 
 export default function RootLayout({

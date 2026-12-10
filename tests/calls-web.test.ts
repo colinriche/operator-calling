@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { decodeCallPush, openedRingFrom, openedRingQuery, openedVerdict, REQUIRED_KEYS, RING_MS, ringIsStale } from "@/lib/calls/push";
 import { callsAccountFrom } from "@/lib/calls/session";
-import { browserLabel, supportFrom } from "@/lib/calls/web-push";
+import { browserLabel, microphoneHelp, phoneKind, supportFrom } from "@/lib/calls/web-push";
 
 // Browser call pushes are pinned by the operator repo's contract fixtures (*.web.json),
 // copied here. When the operator repo is checked out next to this one, the copies must match.
@@ -145,5 +145,34 @@ describe("a ring opened from the notification (phase 3)", () => {
     expect(openedVerdict({ offer: {} }, now - RING_MS - 1, now)).toBe("missed");
     expect(openedVerdict({ offer: {}, answeredBy: { device: "phone" } }, now, now)).toBe("answeredElsewhere");
     expect(openedVerdict({ offer: {}, answeredBy: { device: "phone", declined: true } }, now, now)).toBe("declinedElsewhere");
+  });
+});
+
+describe("mobile web (phase 4)", () => {
+  const ANDROID = "Mozilla/5.0 (Linux; Android 12; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+  const TABLET = "Mozilla/5.0 (Linux; Android 13; SM-X200) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+  const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const FIREFOX = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0";
+
+  it("knows a phone from a tablet or a computer", () => {
+    expect(phoneKind(ANDROID)).toBe("android");
+    expect(phoneKind(IPHONE)).toBe("ios");
+    expect(phoneKind(TABLET)).toBeNull();
+    expect(phoneKind(MAC)).toBeNull();
+  });
+
+  it("says where to allow the microphone, per browser", () => {
+    expect(microphoneHelp(ANDROID)).toMatch(/Permissions/);
+    expect(microphoneHelp(IPHONE)).toMatch(/Settings, then Apps, Safari, Microphone/);
+    expect(microphoneHelp(FIREFOX)).toMatch(/address bar/);
+    expect(microphoneHelp(MAC)).toMatch(/browser's settings/);
+  });
+
+  it("an iPhone outside the Home Screen is told to add it; inside, it can ring", () => {
+    const env = { hasServiceWorker: true, hasPush: true, hasNotification: true, permission: "default", userAgent: IPHONE };
+    expect(supportFrom({ ...env, standalone: false })).toBe("ios_needs_home_screen");
+    expect(supportFrom({ ...env, standalone: true })).toBe("ok");
+    expect(supportFrom({ ...env, userAgent: ANDROID, standalone: false })).toBe("ok");
   });
 });

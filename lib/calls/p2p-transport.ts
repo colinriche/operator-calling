@@ -167,7 +167,15 @@ export class P2PTransport {
           await updateDoc(this.roomRef, { answer: { type: answer.type, sdp: answer.sdp } });
           this.say(action.restart ? "answered the ICE restart offer" : "answer written");
           await this.drain();
-          if (!action.restart) this.emit("ready");
+          if (!action.restart) {
+            this.emit("ready");
+            // The media can come up before the answer's write returns (a phone's slow write):
+            // its report then came too early to count, so it is given again.
+            if (this.state === "connected") {
+              this.say("media was up before the answer was written: reporting it again");
+              this.emit("connected");
+            }
+          }
           return;
         }
         case "applyAnswer":

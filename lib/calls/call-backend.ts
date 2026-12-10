@@ -328,20 +328,37 @@ export class CallBackend {
    */
   async claim(roomId: string, c: { device: string; notificationId: string; callerId: string; declined?: boolean }): Promise<boolean> {
     const ref = doc(this.db, "room", roomId);
-    return runTransaction(this.db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) throw new Error("room gone");
-      const by = snap.data().answeredBy as { uid?: string; device?: string } | undefined;
-      if (by && typeof by === "object") return by.uid === this.myUid && by.device === c.device;
-      // A decline claims too, marked: the other devices stop as declined elsewhere.
-      tx.update(ref, {
-        answeredBy: {
-          uid: this.myUid, device: c.device, at: serverTimestamp(), notificationId: c.notificationId, callerId: c.callerId,
-          ...(c.declined ? { declined: true } : {}),
-        },
+    const t0 = Date.now();
+    try {
+      // One write, no read first: the rules keep a claim once written (firestore.rules
+      // answerClaimKept), so a second device's write is refused. A one-write transaction
+      // commits at once (a plain update waits for the write stream; slow on a phone).
+      await runTransaction(this.db, async (tx) => {
+        tx.update(ref, {
+          // A decline claims too, marked: the other devices stop as declined elsewhere.
+          answeredBy: {
+            uid: this.myUid, device: c.device, at: serverTimestamp(), notificationId: c.notificationId, callerId: c.callerId,
+            ...(c.declined ? { declined: true } : {}),
+          },
+        });
       });
+      this.log(`claim written (${Date.now() - t0} ms)`);
       return true;
-    });
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === "not-found") throw new Error("room gone");
+      if (code !== "permission-denied") throw e;
+      // Refused: a claim is there already. Ours (an earlier try that did land), or another device's.
+      const by = (await getDoc(ref)).data()?.answeredBy as { uid?: string; device?: string } | undefined;
+      return !!by && by.uid === this.myUid && by.device === c.device;
+    }
+  }
+
+  /** Clears this user's busy flag for [roomId] only (a browser that stopped before it took the call). */
+  async releaseBusy(callId: string, roomId: string): Promise<void> {
+    const ref = doc(this.db, "user", this.myUid);
+    const current = (await getDoc(ref)).data()?.currentCallId;
+    if (current === roomId || current === callId) await updateDoc(ref, { inCall: false, currentCallId: null, callStartedAt: null });
   }
 
   /** Whether this user has a phone that rings (it then logs a missed call, not the browser). */

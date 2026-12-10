@@ -21,9 +21,12 @@ import { IncomingCall, OutgoingCall, type CallView, type WebCall } from "@/lib/c
 import { createRingback, createRingtone } from "@/lib/calls/ringback";
 import { decodeCallPush, openedRingFrom, openedVerdict, ringIsStale, type OpenedRing } from "@/lib/calls/push";
 import { doc, getDoc } from "firebase/firestore";
-import { browserDevice, onCallPushMessage, rememberedEnabled } from "@/lib/calls/web-push";
+import { browserDevice, microphoneBusyHelp, microphoneHelp, onCallPushMessage, rememberedEnabled } from "@/lib/calls/web-push";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+/** The [OpCall] log: on in development, and in a build made for the rig (NEXT_PUBLIC_CALL_LOG=1). */
+const CALL_LOG = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_CALL_LOG === "1";
 
 interface CallsContext {
   /** Calling from this browser is available (flag on). */
@@ -48,8 +51,10 @@ function sessionText(e: unknown): string {
 /** Answers [c], saying what stopped it (a refused microphone, a transport that would not start). */
 async function acceptWithToasts(c: IncomingCall) {
   const r = await c.accept();
-  if (r === "microphone") {
-    toast("Operator can't use your microphone", { description: "Allow the microphone for this site in your browser's settings, then call again." });
+  if (r === "microphoneBusy") {
+    toast("Operator couldn't start your microphone", { description: microphoneBusyHelp(navigator.userAgent, "answer") });
+  } else if (r === "microphone") {
+    toast("Operator can't use your microphone", { description: microphoneHelp(navigator.userAgent) });
   } else if (r === "transport") {
     toast("Couldn't start the call just now. Please try again.");
   }
@@ -128,7 +133,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           toast(sessionText(e));
           return;
         }
-        const log = process.env.NODE_ENV !== "production" ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
+        const log = CALL_LOG ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
         const backend = new CallBackend(session.db, session.uid, session.idToken, (s) => log?.(s));
         const checked = await backend.check(uid);
         const who = name || "User";
@@ -165,13 +170,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         );
         current.current = c;
         // For the rig (dev only): the live call, to read its audio stats.
-        if (process.env.NODE_ENV !== "production" || enabled) {
+        if (CALL_LOG || enabled) {
           (window as unknown as { __operatorCall?: WebCall }).__operatorCall = c;
         }
         setView(c.view());
         const started = await c.start();
-        if (started === "microphone") {
-          toast("Operator can't use your microphone", { description: "Allow the microphone for this site in your browser's settings, then call again." });
+        if (started === "microphoneBusy") {
+          toast("Operator couldn't start your microphone", { description: microphoneBusyHelp(navigator.userAgent, "call") });
+        } else if (started === "microphone") {
+          toast("Operator can't use your microphone", { description: microphoneHelp(navigator.userAgent) });
         } else if (started === "unreachable") {
           toast("Could not reach user. They may need to open the app.");
         } else if (started === "transport") {
@@ -188,7 +195,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const ended = useRef(new Map<string, () => void>());
   useEffect(() => {
     if (!enabled || !rememberedEnabled()) return;
-    const log = process.env.NODE_ENV !== "production" ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
+    const log = CALL_LOG ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
 
     const ringHere = async (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>, answerNow = false) => {
       let session: CallsSession;
@@ -268,9 +275,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       log?.(`incoming ${id}: opened from the notification${r.answer ? " (Answer)" : ""}`);
       let verdict: ReturnType<typeof openedVerdict>;
       try {
+        const t0 = Date.now();
         const session = await openCallsSession();
+        const t1 = Date.now();
         const snap = await getDoc(doc(session.db, "room", r.roomId));
         verdict = openedVerdict(snap.exists() ? snap.data() : null, r.sentAt, Date.now());
+        log?.(`incoming ${id}: checked (session ${t1 - t0} ms, room ${Date.now() - t1} ms): ${verdict}`);
       } catch (e) {
         log?.(`incoming ${id}: could not check the call (${e}): not rung`);
         verdict = "missed";
@@ -334,7 +344,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       if (opened.current === view.callId) return;
       if (!ringtone.current?.blocked?.() || document.visibilityState !== "visible") return;
       if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-      if (process.env.NODE_ENV !== "production") console.info(`[OpCall] incoming ${view.callId.slice(0, 8)}: ringtone held back until the page is clicked: notification shown`);
+      if (CALL_LOG) console.info(`[OpCall] incoming ${view.callId.slice(0, 8)}: ringtone held back until the page is clicked: notification shown`);
       void navigator.serviceWorker?.ready
         .then((reg) =>
           reg.showNotification(`${view.peer.name} is calling`, {
@@ -371,8 +381,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={ctx}>
       {children}
       <audio ref={audio} autoPlay playsInline className="hidden" />
+      {/* Room under the page's last lines, so the docked bar does not cover them. */}
+      {(view || notice) && <div aria-hidden className="h-28" />}
       {!view && notice && (
-        <div data-call-notice role="status" aria-live="polite" className="fixed inset-x-0 bottom-0 z-50 px-4 pb-4 md:pl-72">
+        <div data-call-notice role="status" aria-live="polite" className="fixed inset-x-0 bottom-0 z-50 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:pl-72">
           <div className="mx-auto flex max-w-3xl items-center gap-4 rounded-2xl border border-border/60 bg-card p-4 shadow-lg">
             {notice.imageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -402,7 +414,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           data-call-direction={view.outgoing ? "outgoing" : "incoming"}
           role="status"
           aria-live="polite"
-          className="fixed inset-x-0 bottom-0 z-50 px-4 pb-4 md:pl-72"
+          className="fixed inset-x-0 bottom-0 z-50 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:pl-72"
         >
           <div className="mx-auto flex max-w-3xl items-center gap-4 rounded-2xl border border-border/60 bg-card p-4 shadow-lg">
             {view.peer.imageUrl ? (
@@ -424,10 +436,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             </div>
             {ringing && (
               <>
-                <Button variant="destructive" size="icon" aria-label="Decline" data-call-decline onClick={() => void (current.current as IncomingCall | null)?.decline()}>
+                <Button variant="destructive" size="icon" aria-label="Decline" data-call-decline className="h-11 w-11 md:h-9 md:w-9" onClick={() => void (current.current as IncomingCall | null)?.decline()}>
                   <PhoneOff className="w-4 h-4" />
                 </Button>
-                <Button size="icon" aria-label="Answer" data-call-answer className="bg-green-600 text-white hover:bg-green-700" onClick={() => void answer()}>
+                <Button size="icon" aria-label="Answer" data-call-answer className="h-11 w-11 md:h-9 md:w-9 bg-green-600 text-white hover:bg-green-700" onClick={() => void answer()}>
                   <Phone className="w-4 h-4" />
                 </Button>
               </>
@@ -440,6 +452,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                   aria-pressed={view.muted}
                   aria-label={view.muted ? "Unmute" : "Mute"}
                   data-call-mute
+                  className="h-11 w-11 md:h-9 md:w-9"
                   onClick={() => current.current?.setMuted(!view.muted)}
                 >
                   {view.muted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -449,6 +462,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                   size="icon"
                   aria-label="End call"
                   data-call-end
+                  className="h-11 w-11 md:h-9 md:w-9"
                   onClick={() => current.current?.hangup()}
                 >
                   <PhoneOff className="w-4 h-4" />
