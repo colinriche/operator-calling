@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { markSignedIn, markSignedOut } from "@/lib/session-cookie";
 import { decideFederatedSignIn, isRecentlyCreated, PHONE_FIRST_MESSAGE } from "@/lib/auth-linking";
+import { AGE_RANGES, type AgeRange } from "@/lib/account-age";
 import {
   APPLE_PROVIDER_ID,
   appleErrorMessage,
@@ -37,7 +38,7 @@ interface SignInChoicesProps {
   nextPath?: string;
 }
 
-type Step = "choose" | "otp" | "add_email" | "add_name";
+type Step = "choose" | "otp" | "age" | "add_email" | "add_name";
 type Tab = "phone" | "other";
 type Method = "google" | "phone" | "apple";
 
@@ -101,6 +102,15 @@ export function SignInChoices({ mode, inviteRef = "", inviteGid = "", nextPath =
   const [newUser, setNewUser] = useState<User | null>(null);
   const [knownPhone, setKnownPhone] = useState("");
   const [tab, setTab] = useState<Tab>("phone");
+  // Adults only (2026-12-10): a new account's age range and 18+ declaration, asked before its
+  // profile is made; the sign-in that is waiting for them.
+  const [ageRange, setAgeRange] = useState<AgeRange | null>(null);
+  const [adult, setAdult] = useState(false);
+  const [pendingNew, setPendingNew] = useState<{
+    user: User;
+    method: Method;
+    apple: ReturnType<typeof appleIdentity> | null;
+  } | null>(null);
 
   const confirmationRef = useRef<ConfirmationResult | null>(null);
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
@@ -173,6 +183,19 @@ export function SignInChoices({ mode, inviteRef = "", inviteGid = "", nextPath =
       return;
     }
 
+    // A new account: the age step first (handleSaveAge), then the profile (createProfile).
+    // Not let into the dashboard until then (the cookie the proxy checks).
+    markSignedOut();
+    setPendingNew({ user, method, apple });
+    setAgeRange(null);
+    setAdult(false);
+    setError("");
+    setStep("age");
+  }
+
+  /** The new account's profile, once the age range and the declaration are saved. */
+  async function createProfile(user: User, method: Method, apple: ReturnType<typeof appleIdentity> | null) {
+    markSignedIn();
     const name = user.displayName ?? "";
     try {
       await setDoc(
@@ -201,6 +224,52 @@ export function SignInChoices({ mode, inviteRef = "", inviteGid = "", nextPath =
     // Only phone reaches here for a brand new account (see rejectUnlinked); a
     // Google/Apple user that gets here already existed.
     setStep(method === "phone" ? "add_email" : "add_name");
+  }
+
+  async function handleSaveAge(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (!pendingNew) return;
+    if (!ageRange) {
+      setError("Please choose your age range.");
+      return;
+    }
+    if (!adult) {
+      setError("The Operator is for adults: please confirm you are 18 or over.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const idToken = await pendingNew.user.getIdToken();
+      const res = await fetch("/api/account/age", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ ageRange, adult: true }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(data.error ?? "Could not save. Please try again.");
+        return;
+      }
+      const { user, method, apple } = pendingNew;
+      setPendingNew(null);
+      await createProfile(user, method, apple);
+    } catch {
+      setError("Network error - check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Leaves the age step without an account: signed out, back to the start. */
+  async function cancelAge() {
+    setPendingNew(null);
+    await signOut(auth).catch(() => undefined);
+    markSignedOut();
+    resetRecaptcha();
+    setOtp("");
+    setStep("choose");
+    setError("The Operator is for adults (18 or over) only. No account was made.");
   }
 
   /**
@@ -400,6 +469,76 @@ export function SignInChoices({ mode, inviteRef = "", inviteGid = "", nextPath =
     mode === "login"
       ? "Sign in with your phone number. New here? We'll set up your account automatically."
       : "Join with your phone number. Already have an Operator account? You'll just be signed in.";
+
+  // ── Age step (a new account, before its profile is made; adults only) ──
+  if (step === "age") {
+    return (
+      <div className="bg-card rounded-2xl p-8 border border-border/60 shadow-xl shadow-foreground/5">
+        <h1 className="font-heading font-bold text-2xl text-foreground mb-1">Your age</h1>
+        <p className="text-sm text-muted-foreground mb-6">
+          The Operator is for adults only. Your age range helps us pair you with people; it isn&apos;t shown to
+          anyone.
+        </p>
+        <form onSubmit={handleSaveAge} className="space-y-5" data-testid="age-step">
+          <fieldset>
+            <legend className="text-sm font-medium mb-2">Age range</legend>
+            <div role="radiogroup" aria-label="Age range" className="grid grid-cols-3 gap-2">
+              {AGE_RANGES.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  role="radio"
+                  aria-checked={ageRange === r}
+                  aria-label={r === "65+" ? "65 or over" : `${r.split("-")[0]} to ${r.split("-")[1]}`}
+                  data-age={r}
+                  className={`h-10 rounded-lg border text-sm font-medium transition-colors ${
+                    ageRange === r
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => {
+                    setAgeRange(r);
+                    setError("");
+                  }}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <label className="flex items-start gap-3 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              id="adult"
+              className="mt-0.5 h-4 w-4 accent-primary"
+              checked={adult}
+              onChange={(e) => {
+                setAdult(e.target.checked);
+                setError("");
+              }}
+            />
+            <span>
+              <span className="font-medium text-foreground">I confirm I&apos;m 18 or over</span>
+            </span>
+          </label>
+          {error && (
+            <p className="text-sm text-destructive bg-destructive/10 px-3 py-2 rounded-lg">{error}</p>
+          )}
+          <Button type="submit" variant="outline" className={optionButton} disabled={busy}>
+            {busy ? "Saving..." : "Continue"}
+          </Button>
+        </form>
+        <button
+          type="button"
+          className="w-full mt-2 py-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
+          onClick={() => void cancelAge()}
+          disabled={busy}
+        >
+          Cancel
+        </button>
+      </div>
+    );
+  }
 
   // ── Name step (Apple only: Apple does not always send one) ──
   if (step === "add_name") {
