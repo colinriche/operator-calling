@@ -4,6 +4,10 @@
  * data, see lib/calls/push.ts). Every push goes to the open tabs; the tab in front rings.
  * With no tab in front, a ring is shown as a notification that opens the site, and the end
  * of the call (or another device answering) closes it. No third-party code is loaded here.
+ *
+ * Phase 3: the notification opens /dashboard/calls with the call in its query (built as
+ * lib/calls/push.ts openedRingQuery does: keep in step). The page re-checks the call before
+ * it rings; the Answer button answers on arrival.
  */
 
 const RING_FRESH_MS = 45000;
@@ -21,6 +25,17 @@ function callData(event) {
   }
 }
 
+// The last few ends this worker handled, with when (kept in a cache, as a worker forgets its
+// variables when it sleeps). For the rig; nothing reads them in the product.
+async function logEnd(tag, note) {
+  try {
+    const c = await caches.open("operator-calls-ends");
+    await c.put("/__ends/" + encodeURIComponent(tag), new Response(Date.now() + " " + note));
+  } catch {
+    // nothing to do
+  }
+}
+
 async function handle(data) {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const w of windows) w.postMessage({ source: "operator-calls", data });
@@ -31,6 +46,8 @@ async function handle(data) {
   if (data.callAction === "end") {
     const shown = await self.registration.getNotifications({ tag });
     for (const n of shown) n.close();
+    // The page side can read when the end came (the rig times the notification going).
+    await logEnd(tag, `${shown.length} closed, ${(await self.registration.getNotifications({ tag })).length} left`);
     return;
   }
 
@@ -39,13 +56,24 @@ async function handle(data) {
   if (windows.some((w) => w.visibilityState === "visible")) return; // the open tab rings
 
   const name = data.name || data.username || "Someone";
+  const q = new URLSearchParams({
+    incoming: data.notificationId || data.webrtcRoomId,
+    room: data.webrtcRoomId || "",
+    from: data.userId || "",
+    name,
+    at: String(sentAt || Date.now()),
+  });
+  if (data.imageUrl) q.set("img", data.imageUrl);
+  const url = "/dashboard/calls?" + q.toString();
+  q.set("answer", "1");
   await self.registration.showNotification(name + " is calling", {
-    body: "Operator call. Open to answer.",
+    body: "Operator call",
     tag,
     renotify: true,
     requireInteraction: true,
     icon: data.imageUrl || undefined,
-    data: { notificationId: data.notificationId || "", roomId: data.webrtcRoomId || "" },
+    actions: [{ action: "answer", title: "Answer" }],
+    data: { notificationId: data.notificationId || "", roomId: data.webrtcRoomId || "", url, answerUrl: "/dashboard/calls?" + q.toString(), shownAt: Date.now() },
   });
 }
 
@@ -56,7 +84,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const d = event.notification.data || {};
-  const url = "/dashboard/calls?incoming=" + encodeURIComponent(d.notificationId || d.roomId || "");
+  const url = (event.action === "answer" ? d.answerUrl : d.url) || "/dashboard/calls";
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     // A dashboard tab is open: it is the one ringing (the call bar). Bring it to the front;
@@ -67,6 +95,8 @@ self.addEventListener("notificationclick", (event) => {
     });
     if (ringing) {
       await ringing.focus();
+      // Answer: that tab answers the call it rings for.
+      if (event.action === "answer") ringing.postMessage({ source: "operator-calls", answer: d.notificationId || d.roomId });
       return;
     }
     for (const w of windows) {

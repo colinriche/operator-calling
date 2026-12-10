@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { decodeCallPush, REQUIRED_KEYS, ringIsStale } from "@/lib/calls/push";
+import { decodeCallPush, openedRingFrom, openedRingQuery, openedVerdict, REQUIRED_KEYS, RING_MS, ringIsStale } from "@/lib/calls/push";
 import { callsAccountFrom } from "@/lib/calls/session";
 import { browserLabel, supportFrom } from "@/lib/calls/web-push";
 
@@ -111,5 +111,39 @@ describe("browser support", () => {
     expect(browserLabel(iphone)).toBe("Safari on iOS");
     expect(browserLabel("Mozilla/5.0 (Windows NT 10.0) Gecko/20100101 Firefox/140.0")).toBe("Firefox on Windows");
     expect(browserLabel("x")).toBe("Browser");
+  });
+});
+
+describe("a ring opened from the notification (phase 3)", () => {
+  const ring = { callId: "c-1", roomId: "r-1", callerId: "caller-uid", callerName: "Ada Caller", callerImageUrl: "https://example.test/ada.png", sentAt: 1_800_000_000_000, answer: true };
+
+  it("the page reads back what the notification passed", () => {
+    expect(openedRingFrom(new URLSearchParams(openedRingQuery(ring)))).toEqual(ring);
+    expect(openedRingFrom(new URLSearchParams(openedRingQuery({ ...ring, answer: false, callerImageUrl: undefined })))).toEqual({
+      ...ring,
+      answer: false,
+      callerImageUrl: undefined,
+    } as never);
+  });
+
+  it("the service worker builds the same query", () => {
+    const sw = fs.readFileSync(path.join(__dirname, "../public/operator-calls-sw.js"), "utf8");
+    for (const k of [/incoming:/, /room:/, /from:/, /\n\s+name,\n/, /at:/, /"img"/, /"answer"/]) expect(sw).toMatch(k);
+    expect(sw).toContain("/dashboard/calls?");
+  });
+
+  it("anything else is not an opened ring; only https images", () => {
+    expect(openedRingFrom(new URLSearchParams("incoming=c-1"))).toBeNull();
+    expect(openedRingFrom(new URLSearchParams("tab=history"))).toBeNull();
+    expect(openedRingFrom(new URLSearchParams("incoming=c&room=r&from=u&img=javascript:x"))?.callerImageUrl).toBeUndefined();
+  });
+
+  it("rings only while the call still rings; otherwise says why", () => {
+    const now = 1_800_000_010_000;
+    expect(openedVerdict({ offer: {} }, now - 10_000, now)).toBe("ring");
+    expect(openedVerdict(null, now - 10_000, now)).toBe("missed");
+    expect(openedVerdict({ offer: {} }, now - RING_MS - 1, now)).toBe("missed");
+    expect(openedVerdict({ offer: {}, answeredBy: { device: "phone" } }, now, now)).toBe("answeredElsewhere");
+    expect(openedVerdict({ offer: {}, answeredBy: { device: "phone", declined: true } }, now, now)).toBe("declinedElsewhere");
   });
 });
