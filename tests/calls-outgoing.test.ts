@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { Timestamp } from "firebase/firestore";
 import { busyNow, calleeFromDoc, callLogDocs, directCallData, dndNow, fcmRequest, voipCancel, voipRing } from "@/lib/calls/call-backend";
-import { endText, eventOf, initialState, reduce, statusText, type CallEvent, type CallState } from "@/lib/calls/coordinator";
+import { endText, eventOf, initialState, reduce, signalsRemote, statusText, type CallEvent, type CallState } from "@/lib/calls/coordinator";
 import { heartbeatVerdict } from "@/lib/calls/heartbeat";
 import { turnFrom } from "@/lib/calls/ice-servers";
 import { candidateDoc, decideRoom, iceUfrag, newProgress, roomDocFrom } from "@/lib/calls/room-protocol";
@@ -266,6 +266,13 @@ describe("outgoing call state machine (engine.dart)", () => {
     expect(s).toMatchObject({ phase: "ending", endReason: "localHangup" });
     expect(effects.filter((e) => e.kind === "teardown")).toHaveLength(1);
     expect(effects.filter((e) => e.kind === "ignored")).toHaveLength(3);
+  });
+
+  it("tells the other side only when it did not end the call itself", () => {
+    expect(signalsRemote("localHangup")).toBe(true);
+    expect(signalsRemote("timeout")).toBe(true);
+    expect(signalsRemote("failed")).toBe(true);
+    expect(signalsRemote("remoteHangup")).toBe(false);
   });
 
   it("maps the transport's reports as the app does", () => {

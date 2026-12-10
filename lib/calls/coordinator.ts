@@ -80,6 +80,14 @@ export function reduce(s: CallState, e: CallEvent): { state: CallState; effects:
   }
 }
 
+/**
+ * Whether ending for [reason] tells the other side (the end push, and a VoIP cancel if never
+ * connected). Not when the other side ended it (engine.dart teardownSteps): an iPhone must
+ * report every VoIP push to CallKit, so a cancel after its own decline flashed the
+ * incoming-call banner (CALL-07 bug 1).
+ */
+export const signalsRemote = (reason: EndReason) => reason !== "remoteHangup";
+
 /** The status line, in the app's words. */
 export function statusText(s: CallState): string {
   switch (s.phase) {
@@ -297,22 +305,26 @@ export class OutgoingCall {
     this.timers.clear();
     const connected = this.state.wasConnected;
     await this.step("closeTransport", async () => this.transport?.close());
-    // Every end is pushed, as the app does (signalEnd); the room going tells the callee too.
-    await this.step("signalRemote", () => this.backend.signalEnd(this.callee, this.callId, this.roomId, connected));
-    await this.step("updateBackend", () => this.backend.release(this.callId, this.roomId));
-    await this.step("writeCallLog", () =>
-      this.backend.writeCallLog({
-        callId: this.callId,
-        roomId: this.roomId,
-        peerId: this.callee.uid,
-        peerName: this.callee.name,
-        outgoing: true,
-        startedAt: this.startedAt,
-        connectedAt: this.connectedAt,
-        endedAt: this.now(),
-        log: this.lines,
-      }),
-    );
+    // As the app (_bg): the end push, the busy flag and room, and the call log run in the
+    // background, in order; the call is over for the user once the media is closed.
+    const ended = this.now();
+    void (async () => {
+      if (signalsRemote(reason)) await this.step("signalRemote", () => this.backend.signalEnd(this.callee, this.callId, this.roomId, connected));
+      await this.step("updateBackend", () => this.backend.release(this.callId, this.roomId));
+      await this.step("writeCallLog", () =>
+        this.backend.writeCallLog({
+          callId: this.callId,
+          roomId: this.roomId,
+          peerId: this.callee.uid,
+          peerName: this.callee.name,
+          outgoing: true,
+          startedAt: this.startedAt,
+          connectedAt: this.connectedAt,
+          endedAt: ended,
+          log: this.lines,
+        }),
+      );
+    })();
     this.dispatch({ kind: "teardownDone" });
   }
 }

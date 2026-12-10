@@ -307,6 +307,7 @@ export class CallBackend {
   /** The end push; a VoIP cancel too when the call never connected (the phone may still ring). */
   async signalEnd(callee: Callee, callId: string, roomId: string, connected: boolean): Promise<void> {
     const data = await this.push(callee, "end", callId, roomId);
+    if (callee.hasVoip) this.log(`end push: VoIP cancel ${connected ? "not needed" : "sent (never connected)"}`);
     if (callee.hasVoip && !connected) {
       const r = await this.post("sendVoipPush", { voipToken: "", targetUid: callee.uid, payload: voipCancel(data) });
       if (r.status !== 200) this.log(`VoIP cancel HTTP ${r.status}`);
