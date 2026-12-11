@@ -20,6 +20,9 @@ import {
 import { Heartbeat } from "./heartbeat";
 import { candidateDoc, decideRoom, iceUfrag, newProgress, roomDocFrom } from "./room-protocol";
 
+/** Inbound audio counters; samples is null when the browser does not report them. */
+export type InboundAudio = { energy: number; packets: number; bytesSent: number; samples: number | null };
+
 export type TransportSignal = "ready" | "answered" | "connected" | "lost" | "restored" | "remoteEnded" | "peerLost" | "answeredElsewhere";
 
 export interface P2POptions {
@@ -288,20 +291,22 @@ export class P2PTransport {
     for (const t of this.mic?.getAudioTracks() ?? []) t.enabled = !muted;
   }
 
-  /** Inbound audio energy so far (for the rig and a level meter): total and packets. */
-  async inboundAudio(): Promise<{ energy: number; packets: number; bytesSent: number }> {
+  /** Inbound audio so far (for the rig, a level meter and the audio keeper): energy, packets, played-out samples. */
+  async inboundAudio(): Promise<InboundAudio> {
     let energy = 0;
     let packets = 0;
     let bytesSent = 0;
+    let samples: number | null = null;
     const stats = await this.pc?.getStats();
     stats?.forEach((r) => {
       if (r.type === "inbound-rtp" && r.kind === "audio") {
         energy += r.totalAudioEnergy ?? 0;
         packets += r.packetsReceived ?? 0;
+        if (typeof r.totalSamplesReceived === "number") samples = (samples ?? 0) + r.totalSamplesReceived;
       }
       if (r.type === "outbound-rtp" && r.kind === "audio") bytesSent += r.bytesSent ?? 0;
     });
-    return { energy, packets, bytesSent };
+    return { energy, packets, bytesSent, samples };
   }
 
   async close(): Promise<void> {

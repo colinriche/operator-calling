@@ -354,7 +354,7 @@ export abstract class WebCall {
   }
 
   inboundAudio() {
-    return this.transport?.inboundAudio() ?? Promise.resolve({ energy: 0, packets: 0, bytesSent: 0 });
+    return this.transport?.inboundAudio() ?? Promise.resolve({ energy: 0, packets: 0, bytesSent: 0, samples: null });
   }
 
   protected async step(name: string, f: () => Promise<void>) {

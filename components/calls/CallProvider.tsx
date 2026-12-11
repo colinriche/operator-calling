@@ -19,6 +19,7 @@ import { openCallsSession, CallsSessionError, type CallsSession } from "@/lib/ca
 import { CallBackend } from "@/lib/calls/call-backend";
 import { IncomingCall, OutgoingCall, type CallView, type WebCall } from "@/lib/calls/coordinator";
 import { createRingback, createRingtone } from "@/lib/calls/ringback";
+import { AudioKeeper } from "@/lib/calls/audio-keeper";
 import { decodeCallPush, openedRingFrom, openedVerdict, ringIsStale, type OpenedRing } from "@/lib/calls/push";
 import { doc, getDoc } from "firebase/firestore";
 import { browserDevice, microphoneBusyHelp, microphoneHelp, onCallPushMessage, rememberedEnabled } from "@/lib/calls/web-push";
@@ -373,6 +374,30 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (c instanceof IncomingCall) await acceptWithToasts(c);
   }, []);
 
+  // The call's sound must play while it is connected (audio-keeper.ts): a few tries, then a
+  // warning in the bar with Try again, rather than a silent call.
+  const keeper = useRef<AudioKeeper | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const phase = view?.state.phase;
+  const callId = view?.callId;
+  useEffect(() => {
+    const el = audio.current;
+    if (!el) return;
+    if (phase === "connected" || phase === "reconnecting") {
+      if (!keeper.current) {
+        const log = CALL_LOG ? (s: string) => console.info(`[OpCall] ${callId?.slice(0, 8)} ${s}`) : undefined;
+        const probe = async () => (await current.current?.inboundAudio())?.samples ?? null;
+        keeper.current = new AudioKeeper(el, { probe, log, onBlocked: () => setAudioBlocked(true), onRecovered: () => setAudioBlocked(false) });
+      }
+      keeper.current.start();
+    } else if (keeper.current) {
+      keeper.current.stop();
+      keeper.current = null;
+      setAudioBlocked(false);
+    }
+  }, [phase, callId]);
+  useEffect(() => () => keeper.current?.stop(), []);
+
   const ctx = useMemo<CallsContext>(() => ({ enabled, inCall: !!view, call }), [enabled, view, call]);
   const live = view && view.state.phase !== "ended" && view.state.phase !== "ending" && view.state.phase !== "ringing";
   const ringing = view?.state.phase === "ringing";
@@ -433,6 +458,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                 {view.status}
                 {view.state.phase === "connected" && view.connectedAt ? ` · ${clock(now - view.connectedAt)}` : ""}
               </p>
+              {live && audioBlocked && (
+                <p className="text-xs text-destructive" role="alert" data-call-audio-warning>
+                  {"Can't play this call's sound. Other tabs or apps may be using audio: close some, then "}
+                  <button type="button" className="underline font-medium" data-call-audio-retry onClick={() => keeper.current?.retry()}>
+                    try again
+                  </button>
+                  .
+                </p>
+              )}
             </div>
             {ringing && (
               <>
