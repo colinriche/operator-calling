@@ -12,6 +12,7 @@ import {
   BrowserCallsError,
   disableBrowserCalls,
   enableBrowserCalls,
+  phoneKind,
   rememberedEnabled,
   type BrowserCallsSupport,
 } from "@/lib/calls/web-push";
@@ -27,7 +28,7 @@ type State =
 const SUPPORT_TEXT: Record<BrowserCallsSupport, string> = {
   ok: "",
   denied: "Notifications are blocked for this site. Allow them in your browser's site settings, then come back here.",
-  ios_needs_home_screen: "On iPhone and iPad, add Operator to your Home Screen first (Share, then Add to Home Screen), and open it from there. The Operator app is the best way to take calls on a phone.",
+  ios_needs_home_screen: "On iPhone and iPad, a website can only ring once it is on your Home Screen:",
   unsupported: "This browser can't receive calls. Try Chrome, Edge, Firefox or Safari on a computer.",
 };
 
@@ -47,9 +48,18 @@ function errorText(e: unknown): string {
   }
 }
 
+/** What a phone's browser can do, said once under the switch (plan section 3). */
+const PHONE_NOTE = {
+  android:
+    "On a phone, the Operator app is the best way to take calls: it rings even when the phone is locked. Here, a call rings while this page is open; otherwise you get a notification, which can be late while the phone sleeps.",
+  ios: "On a phone, the Operator app is the best way to take calls: it rings even when the phone is locked. Here, a call rings while Operator is open; otherwise you get a notification, without a ringtone.",
+} as const;
+
 export function BrowserCallsCard() {
   const { user } = useAuth();
   const [state, setState] = useState<State>({ s: "checking" });
+  const [phone, setPhone] = useState<"android" | "ios" | null>(null);
+  useEffect(() => setPhone(phoneKind(navigator.userAgent)), []);
   // The quiet re-registration on opening the page. A switch-off must wait for it, or its
   // late answer would register this browser again after the switch-off removed it.
   const refreshing = useRef<Promise<unknown> | null>(null);
@@ -112,6 +122,18 @@ export function BrowserCallsCard() {
         />
       </div>
       {state.s === "unavailable" && <p className="text-xs text-muted-foreground mt-3">{SUPPORT_TEXT[state.why]}</p>}
+      {state.s === "unavailable" && state.why === "ios_needs_home_screen" && (
+        <ol className="text-xs text-muted-foreground mt-2 list-decimal pl-5 space-y-1" data-testid="browser-calls-home-screen">
+          <li>In Safari, tap Share (the square with an arrow).</li>
+          <li>Tap Add to Home Screen, then Add.</li>
+          <li>Open Operator from your Home Screen, sign in, and turn this on there.</li>
+        </ol>
+      )}
+      {phone && (state.s !== "unavailable" || state.why === "ios_needs_home_screen") && (
+        <p className="text-xs text-muted-foreground mt-3" data-testid="browser-calls-phone-note">
+          {PHONE_NOTE[phone]}
+        </p>
+      )}
       {state.s === "error" && <p className="text-xs text-destructive mt-3" role="alert">{state.message}</p>}
       {state.s === "on" && (
         <p className="text-xs text-muted-foreground mt-3" data-testid="browser-calls-on">

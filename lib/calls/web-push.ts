@@ -46,6 +46,29 @@ export async function browserCallsSupport(): Promise<BrowserCallsSupport> {
   return (await isSupported().catch(() => false)) ? "ok" : "unsupported";
 }
 
+/** The phone this browser runs on, if any (phase 4: mobile web wording). */
+export function phoneKind(userAgent: string): "android" | "ios" | null {
+  if (/Android/.test(userAgent) && /Mobile/.test(userAgent)) return "android";
+  if (/iPhone|iPod/.test(userAgent)) return "ios";
+  return null;
+}
+
+/** Where to allow the microphone again, in this browser's words. */
+export function microphoneHelp(userAgent: string): string {
+  const phone = phoneKind(userAgent);
+  if (phone === "android") return "Tap the icon beside the address, then Permissions, and allow the microphone. Then call again.";
+  if (phone === "ios" || /iPad/.test(userAgent)) return "Open the iPhone's Settings, then Apps, Safari, Microphone, and allow it. Then call again.";
+  if (/Firefox\//.test(userAgent)) return "Click the microphone icon in the address bar and allow it. Then call again.";
+  return "Allow the microphone for this site in your browser's settings, then call again.";
+}
+
+/** The microphone would not start (in use, or the browser app itself not allowed it). */
+export function microphoneBusyHelp(userAgent: string, again: "answer" | "call"): string {
+  if (phoneKind(userAgent) === "android")
+    return `Another app may be using it, or Chrome may not be allowed to (Android Settings, Apps, Chrome, Permissions, Microphone). Then ${again} again.`;
+  return `Another app or tab is using it. Close that, then ${again} again.`;
+}
+
 /** A short, harmless browser label for the person's list of browsers ("Chrome on macOS"). */
 export function browserLabel(userAgent: string): string {
   const name = /Edg\//.test(userAgent) ? "Edge" : /Firefox\//.test(userAgent) ? "Firefox" : /Chrome\//.test(userAgent) ? "Chrome" : /Safari\//.test(userAgent) ? "Safari" : "Browser";

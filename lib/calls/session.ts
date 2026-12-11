@@ -79,26 +79,84 @@ export async function postAction(user: Pick<User, "getIdToken">, body: Record<st
   return { status: r.status, body: json as Record<string, unknown> };
 }
 
-/** Opens (or reuses) the calls session for the signed-in website user. */
-export async function openCallsSession(user?: User | null): Promise<CallsSession> {
-  // A page opened straight after navigation runs before Auth has restored the sign-in.
-  if (user === undefined) {
-    await mainAuth.authStateReady();
-    user = mainAuth.currentUser;
+// Which account this browser's sign-in runs calls as, remembered between pages: a page opened
+// from a call notification then opens its session without waiting for resolveMobileAccount
+// (the function that just sent the push; a second request to it can start a cold instance,
+// 3-5 s). Only the uids, never a token; checked again in the background on every use.
+const REMEMBERED_KEY = "operator-calls-account";
+export type RememberedAccount = { webUid: string; kind: "same" | "other"; uid: string };
+
+/** The remembered account for [webUid] in [raw] (pure; tested). */
+export function rememberedAccountFrom(raw: string | null, webUid: string): RememberedAccount | null {
+  try {
+    const v = JSON.parse(raw ?? "null") as Partial<RememberedAccount> | null;
+    if (!v || v.webUid !== webUid || (v.kind !== "same" && v.kind !== "other") || typeof v.uid !== "string" || !v.uid) return null;
+    if (v.kind === "same" && v.uid !== webUid) return null;
+    return { webUid, kind: v.kind, uid: v.uid };
+  } catch {
+    return null;
   }
-  if (!user) throw new CallsSessionError("signed_out");
+}
+
+function remember(webUid: string, account: CallsAccount) {
+  try {
+    if (account.kind === "error") localStorage.removeItem(REMEMBERED_KEY);
+    else localStorage.setItem(REMEMBERED_KEY, JSON.stringify({ webUid, kind: account.kind, uid: account.uid }));
+  } catch {}
+}
+
+async function resolve(user: User): Promise<CallsAccount> {
   const r = await postAction(user, { action: "resolveMobileAccount" });
   const account = callsAccountFrom(r.status, r.body, user.uid);
+  remember(user.uid, account);
+  return account;
+}
+
+const callsApp = () => getApps().find((a) => a.name === CALLS_APP_NAME) ?? initializeApp(firebaseClientConfig(), CALLS_APP_NAME);
+
+/** Opens (or reuses) the calls session for the signed-in website user. */
+export async function openCallsSession(user?: User | null, log?: (s: string) => void): Promise<CallsSession> {
+  // A page opened straight after navigation runs before Auth has restored the sign-in.
+  if (user === undefined) {
+    const t0 = Date.now();
+    await mainAuth.authStateReady();
+    user = mainAuth.currentUser;
+    log?.(`sign-in restored in ${Date.now() - t0} ms`);
+  }
+  if (!user) throw new CallsSessionError("signed_out");
+  let known: RememberedAccount | null = null;
+  try {
+    known = rememberedAccountFrom(localStorage.getItem(REMEMBERED_KEY), user.uid);
+  } catch {}
+  if (known) {
+    const webUser = user;
+    const recheck = () => void resolve(webUser).catch(() => {});
+    log?.(`calls account remembered (${known.kind})`);
+    if (known.kind === "same") {
+      recheck();
+      return sessionOn(mainApp, false);
+    }
+    // The second app keeps its own sign-in between pages.
+    const auth = getAuth(callsApp());
+    await auth.authStateReady();
+    if (auth.currentUser?.uid === known.uid) {
+      recheck();
+      return sessionOn(auth.app, true);
+    }
+  }
+  const account = await resolve(user);
   if (account.kind === "error") throw new CallsSessionError(account.reason);
   if (account.kind === "same") return sessionOn(mainApp, false);
-  const app = getApps().find((a) => a.name === CALLS_APP_NAME) ?? initializeApp(firebaseClientConfig(), CALLS_APP_NAME);
-  const auth = getAuth(app);
+  const auth = getAuth(callsApp());
   if (auth.currentUser?.uid !== account.uid) await signInWithCustomToken(auth, account.token);
-  return sessionOn(app, true);
+  return sessionOn(auth.app, true);
 }
 
 /** Signs the second app out (with the website sign-out). */
 export async function closeCallsSession(): Promise<void> {
+  try {
+    localStorage.removeItem(REMEMBERED_KEY);
+  } catch {}
   const app = getApps().find((a) => a.name === CALLS_APP_NAME);
   if (app) await signOut(getAuth(app)).catch(() => {});
 }

@@ -127,6 +127,16 @@ export const signalsRemote = (reason: EndReason) =>
  */
 export const ownsTheCall = (reason: EndReason) => reason !== "answeredElsewhere" && reason !== "declinedElsewhere";
 
+/** Why a call could not start: the microphone refused, in use by another app, or the rest. */
+export type StartFailure = "microphone" | "microphoneBusy" | "transport";
+
+export function startFailure(e: unknown): StartFailure {
+  const name = e instanceof Error ? e.name : "";
+  if (name === "NotAllowedError" || name === "NotFoundError" || name === "SecurityError") return "microphone";
+  if (name === "NotReadableError" || name === "AbortError") return "microphoneBusy";
+  return "transport";
+}
+
 /** The status line, in the app's words. */
 export function statusText(s: CallState): string {
   switch (s.phase) {
@@ -311,16 +321,26 @@ export abstract class WebCall {
   }
 
   /** Starts the transport; a failure ends the call. Resolves to why it failed, or null. */
-  protected startTransport(): Promise<"microphone" | "transport" | null> {
+  protected startTransport(): Promise<StartFailure | null> {
     return this.transport!.start().then(
       () => null,
       (e) => {
         this.say(`transport start failed: ${e instanceof Error ? `${e.name}: ${e.message}` : e}`);
-        const why = e instanceof Error && (e.name === "NotAllowedError" || e.name === "NotFoundError") ? "microphone" : "transport";
+        const why = startFailure(e);
         this.dispatch({ kind: "failed", why });
-        return why as "microphone" | "transport";
+        return why;
       },
     );
+  }
+
+  /**
+   * An end that stays in this browser: nothing sent, the room left alone, no log; only the
+   * busy flag this browser set. IncomingCall: a failure before it holds the claim, so the
+   * user's phone may still answer.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  protected async endsHereOnly(reason: EndReason): Promise<boolean> {
+    return false;
   }
 
   hangup() {
@@ -334,7 +354,7 @@ export abstract class WebCall {
   }
 
   inboundAudio() {
-    return this.transport?.inboundAudio() ?? Promise.resolve({ energy: 0, packets: 0, bytesSent: 0 });
+    return this.transport?.inboundAudio() ?? Promise.resolve({ energy: 0, packets: 0, bytesSent: 0, samples: null });
   }
 
   protected async step(name: string, f: () => Promise<void>) {
@@ -370,13 +390,19 @@ export abstract class WebCall {
     void (async () => {
       // The end push and the room's deletion go together: the other side ends on whichever
       // comes first (the push alone takes about 2 s through the functions).
+      const local = await this.endsHereOnly(reason);
+      if (local) this.say("ended in this browser only: the call still rings the user's other devices");
       await Promise.all([
-        signalsRemote(reason) ? this.step("signalRemote", () => this.backend.signalEnd(this.peer, this.callId, this.roomId, { connected, outgoing })) : null,
+        signalsRemote(reason) && !local ? this.step("signalRemote", () => this.backend.signalEnd(this.peer, this.callId, this.roomId, { connected, outgoing })) : null,
         // A ring that stopped here (cancelled, or this browser's ring timer) never touched the
         // busy flag, and the room may still ring the user's phone: leave both alone.
-        ownsTheCall(reason) && reason !== "missed" ? this.step("updateBackend", () => this.backend.release(this.callId, this.roomId)) : null,
+        local
+          ? this.step("releaseBusy", () => this.backend.releaseBusy(this.callId, this.roomId))
+          : ownsTheCall(reason) && reason !== "missed"
+            ? this.step("updateBackend", () => this.backend.release(this.callId, this.roomId))
+            : null,
       ]);
-      if (!ownsTheCall(reason)) return;
+      if (!ownsTheCall(reason) || local) return;
       if (reason === "missed" && !(await this.logsMissed())) return this.say("missed ring not logged here (the phone logs it)");
       await this.step("writeCallLog", () =>
         this.backend.writeCallLog({
@@ -408,7 +434,7 @@ export class OutgoingCall extends WebCall {
   }
 
   /** Rings the callee and starts the call: "ok", or why it could not start. */
-  async start(): Promise<"ok" | "microphone" | "transport" | "unreachable"> {
+  async start(): Promise<"ok" | StartFailure | "unreachable"> {
     this.say(`calling ${this.peer.uid.slice(0, 6)} (${this.peer.hasVoip ? "VoIP" : "FCM"})`);
     this.dispatch({ kind: "dial" });
     this.deps.tone?.start();
@@ -457,6 +483,18 @@ export class IncomingCall extends WebCall {
   }
 
   private unwatch: (() => void) | null = null;
+  /** This browser holds the call's claim (it answered first). */
+  private claimed = false;
+
+  /** The claim sent on Answer, while it is out. */
+  private claiming: Promise<boolean> | null = null;
+
+  protected async endsHereOnly(reason: EndReason) {
+    if (reason !== "failed" && reason !== "timeout") return false;
+    // A failure while the claim is out: whether this browser now holds the call decides it.
+    await this.claiming?.catch(() => false);
+    return !this.claimed;
+  }
 
   /**
    * Shows the ring (ringtone and the ring timer) and watches the room while it rings: the
@@ -503,17 +541,23 @@ export class IncomingCall extends WebCall {
   }
 
   /** Answers: claim, busy flag, the callee's P2P side (it answers the caller's offer). */
-  async accept(): Promise<"ok" | "microphone" | "transport" | "not ringing"> {
+  async accept(): Promise<"ok" | StartFailure | "not ringing"> {
     if (this.state.phase !== "ringing") return "not ringing";
     // This browser's own claim must not read as another device's.
     this.stopWatching();
     this.dispatch({ kind: "accept" });
-    this.makeTransport(false, async () => {
+    // The claim goes out at once, beside the microphone (which a phone can take 2 s to open):
+    // the user's other devices stop sooner. The transport waits for it before it answers.
+    const claim = (async () => {
       const device = await this.device();
       const won = await this.backend.claim(this.roomId, { device, notificationId: this.callId, callerId: this.peer.uid });
+      this.claimed = won;
       this.say(won ? `call claimed for this browser` : "another device answered first: not answering");
       return won;
-    });
+    })();
+    claim.catch(() => {}); // the transport reports it
+    this.claiming = claim;
+    this.makeTransport(false, () => claim);
     this.backend.markBusy(this.roomId).catch((e) => this.say(`markBusy failed: ${e?.code ?? e}`));
     return (await this.startTransport()) ?? "ok";
   }
@@ -530,7 +574,8 @@ export class IncomingCall extends WebCall {
         const device = await this.device();
         const won = await Promise.race([
           this.backend.claim(this.roomId, { device, notificationId: this.callId, callerId: this.peer.uid, declined: true }),
-          new Promise<boolean>((_, no) => setTimeout(() => no(new Error("timed out")), 2000)),
+          // A phone's browser can take a few seconds to reach Firestore.
+          new Promise<boolean>((_, no) => setTimeout(() => no(new Error("timed out")), 4000)),
         ]);
         if (!won) {
           this.say("decline: another device answered first");
