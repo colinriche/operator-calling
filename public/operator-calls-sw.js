@@ -7,7 +7,8 @@
  *
  * Phase 3: the notification opens /dashboard/calls with the call in its query (built as
  * lib/calls/push.ts openedRingQuery does: keep in step). The page re-checks the call before
- * it rings; the Answer button answers on arrival.
+ * it rings; the Answer button answers on arrival. Decline: a dashboard tab that rings for the
+ * call declines it, left where it is; with none, the page opens and declines on arrival.
  */
 
 const RING_FRESH_MS = 45000;
@@ -65,6 +66,7 @@ async function handle(data) {
   });
   if (data.imageUrl) q.set("img", data.imageUrl);
   const url = "/dashboard/calls?" + q.toString();
+  const declineUrl = url + "&decline=1";
   q.set("answer", "1");
   await self.registration.showNotification(name + " is calling", {
     body: "Operator call",
@@ -72,8 +74,11 @@ async function handle(data) {
     renotify: true,
     requireInteraction: true,
     icon: data.imageUrl || undefined,
-    actions: [{ action: "answer", title: "Answer" }],
-    data: { notificationId: data.notificationId || "", roomId: data.webrtcRoomId || "", url, answerUrl: "/dashboard/calls?" + q.toString(), shownAt: Date.now() },
+    actions: [
+      { action: "answer", title: "Answer" },
+      { action: "decline", title: "Decline" },
+    ],
+    data: { notificationId: data.notificationId || "", roomId: data.webrtcRoomId || "", url, answerUrl: "/dashboard/calls?" + q.toString(), declineUrl, shownAt: Date.now() },
   });
 }
 
@@ -84,7 +89,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const d = event.notification.data || {};
-  const url = (event.action === "answer" ? d.answerUrl : d.url) || "/dashboard/calls";
+  const url = (event.action === "answer" ? d.answerUrl : event.action === "decline" ? d.declineUrl : d.url) || "/dashboard/calls";
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     // A dashboard tab is open: it is the one ringing (the call bar). Bring it to the front;
@@ -93,6 +98,11 @@ self.addEventListener("notificationclick", (event) => {
       const u = new URL(w.url);
       return u.origin === self.location.origin && u.pathname.startsWith("/dashboard") && "focus" in w;
     });
+    if (ringing && event.action === "decline") {
+      // That tab declines the call it rings for; it stays where it is.
+      ringing.postMessage({ source: "operator-calls", decline: d.notificationId || d.roomId });
+      return;
+    }
     if (ringing) {
       await ringing.focus();
       // Answer: that tab answers the call it rings for.

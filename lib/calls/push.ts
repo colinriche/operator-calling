@@ -61,6 +61,8 @@ export interface OpenedRing {
   sentAt: number;
   /** The notification's Answer button: answer on arrival. */
   answer: boolean;
+  /** The notification's Decline button (no tab was open): decline on arrival. */
+  decline: boolean;
 }
 
 /** The page's query for [ring] (the service worker builds the same: keep in step). */
@@ -68,6 +70,7 @@ export function openedRingQuery(r: OpenedRing): string {
   const q = new URLSearchParams({ incoming: r.callId, room: r.roomId, from: r.callerId, name: r.callerName, at: String(r.sentAt) });
   if (r.callerImageUrl) q.set("img", r.callerImageUrl);
   if (r.answer) q.set("answer", "1");
+  else if (r.decline) q.set("decline", "1");
   return q.toString();
 }
 
@@ -85,6 +88,7 @@ export function openedRingFrom(q: URLSearchParams): OpenedRing | null {
     ...(img && /^https:\/\//.test(img) ? { callerImageUrl: img } : {}),
     sentAt: Number.isFinite(sentAt) ? sentAt : 0,
     answer: q.get("answer") === "1",
+    decline: q.get("answer") !== "1" && q.get("decline") === "1",
   };
 }
 
