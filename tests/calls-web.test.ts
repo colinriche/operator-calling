@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { decodeCallPush, openedRingFrom, openedRingQuery, openedVerdict, REQUIRED_KEYS, RING_MS, ringIsStale } from "@/lib/calls/push";
-import { callsAccountFrom } from "@/lib/calls/session";
+import { callsAccountFrom, rememberedAccountFrom } from "@/lib/calls/session";
 import { browserLabel, microphoneHelp, phoneKind, supportFrom } from "@/lib/calls/web-push";
 
 // Browser call pushes are pinned by the operator repo's contract fixtures (*.web.json),
@@ -78,6 +78,17 @@ describe("the account calls run as", () => {
   it("the website login itself, or the phone account it resolves to", () => {
     expect(callsAccountFrom(200, { status: "found", uid: "w", canonicalUserId: "w", token: null }, "w")).toEqual({ kind: "same", uid: "w" });
     expect(callsAccountFrom(200, { status: "found", uid: "w", canonicalUserId: "p", token: "ct" }, "w")).toEqual({ kind: "other", uid: "p", token: "ct" });
+  });
+
+  it("a remembered calls account counts only for the same website sign-in, without a token", () => {
+    const same = JSON.stringify({ webUid: "w", kind: "same", uid: "w" });
+    expect(rememberedAccountFrom(same, "w")).toEqual({ webUid: "w", kind: "same", uid: "w" });
+    expect(rememberedAccountFrom(same, "someone-else")).toBeNull();
+    expect(rememberedAccountFrom(JSON.stringify({ webUid: "w", kind: "same", uid: "x" }), "w")).toBeNull();
+    expect(rememberedAccountFrom(JSON.stringify({ webUid: "w", kind: "other", uid: "m" }), "w")).toEqual({ webUid: "w", kind: "other", uid: "m" });
+    expect(rememberedAccountFrom(JSON.stringify({ webUid: "w", kind: "error", uid: "m" }), "w")).toBeNull();
+    expect(rememberedAccountFrom("not json", "w")).toBeNull();
+    expect(rememberedAccountFrom(null, "w")).toBeNull();
   });
 
   it("refusals", () => {

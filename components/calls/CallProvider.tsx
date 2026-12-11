@@ -276,7 +276,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       let verdict: ReturnType<typeof openedVerdict>;
       try {
         const t0 = Date.now();
-        const session = await openCallsSession();
+        const session = await openCallsSession(undefined, (m) => log?.(`incoming ${id}: ${m}`));
         const t1 = Date.now();
         const snap = await getDoc(doc(session.db, "room", r.roomId));
         verdict = openedVerdict(snap.exists() ? snap.data() : null, r.sentAt, Date.now());
