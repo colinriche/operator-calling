@@ -151,6 +151,20 @@ describe("a ring opened from the notification (phase 3)", () => {
     expect(sw).toContain('"&decline=1"');
   });
 
+  it("the notification's look: the caller's photo for a direct call or callback, else the app icon; the badge always", async () => {
+    const sw = fs.readFileSync(path.join(__dirname, "../public/operator-calls-sw.js"), "utf8");
+    const start = sw.indexOf("const APP_ICON"), end = sw.indexOf("async function handle");
+    const look = new Function(`${sw.slice(start, end)}; return notificationLook;`)() as (d: Record<string, string>, at: number) => Record<string, unknown>;
+    const photo = "https://example.test/ada.png";
+    expect(look({ callAction: "join", imageUrl: photo }, 5)).toMatchObject({ icon: photo, badge: "/icons/notify-badge.png", body: "Incoming call · Operator", timestamp: 5 });
+    expect(look({ callAction: "join", imageUrl: photo, ringText: "Calling you back" }, 5)).toMatchObject({ icon: photo, body: "Calling you back · Operator" });
+    expect(look({ callAction: "join" }, 5).icon).toBe("/icons/notify-icon.png");
+    expect(look({ callAction: "join", imageUrl: "http://plain.test/x.png" }, 5).icon).toBe("/icons/notify-icon.png");
+    expect(look({ callAction: "join", groupId: "g", imageUrl: photo }, 5).icon).toBe("/icons/notify-icon.png");
+    expect(look({ callAction: "group", imageUrl: photo }, 5).icon).toBe("/icons/notify-icon.png");
+    for (const f of ["notify-icon.png", "notify-badge.png"]) expect(fs.existsSync(path.join(__dirname, "../public/icons", f))).toBe(true);
+  });
+
   it("anything else is not an opened ring; only https images", () => {
     expect(openedRingFrom(new URLSearchParams("incoming=c-1"))).toBeNull();
     expect(openedRingFrom(new URLSearchParams("tab=history"))).toBeNull();
