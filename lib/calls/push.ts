@@ -63,6 +63,8 @@ export interface OpenedRing {
   answer: boolean;
   /** The notification's Decline button (no tab was open): decline on arrival. */
   decline: boolean;
+  /** The account the browser rang for, when the worker knew it: another account must not take the call. */
+  to?: string;
 }
 
 /** The page's query for [ring] (the service worker builds the same: keep in step). */
@@ -71,6 +73,7 @@ export function openedRingQuery(r: OpenedRing): string {
   if (r.callerImageUrl) q.set("img", r.callerImageUrl);
   if (r.answer) q.set("answer", "1");
   else if (r.decline) q.set("decline", "1");
+  if (r.to) q.set("to", r.to);
   return q.toString();
 }
 
@@ -89,6 +92,7 @@ export function openedRingFrom(q: URLSearchParams): OpenedRing | null {
     sentAt: Number.isFinite(sentAt) ? sentAt : 0,
     answer: q.get("answer") === "1",
     decline: q.get("answer") !== "1" && q.get("decline") === "1",
+    ...(q.get("to") ? { to: q.get("to") as string } : {}),
   };
 }
 

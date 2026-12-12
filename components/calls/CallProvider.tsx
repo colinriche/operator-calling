@@ -22,7 +22,9 @@ import { createRingback, createRingtone } from "@/lib/calls/ringback";
 import { AudioKeeper } from "@/lib/calls/audio-keeper";
 import { decodeCallPush, openedRingFrom, openedVerdict, ringIsStale, type OpenedRing } from "@/lib/calls/push";
 import { doc, getDoc } from "firebase/firestore";
-import { browserDevice, microphoneBusyHelp, microphoneHelp, onCallPushMessage, rememberedEnabled } from "@/lib/calls/web-push";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth as mainAuth } from "@/lib/firebase";
+import { browserDevice, microphoneBusyHelp, microphoneHelp, onCallPushMessage, registerAgain, rememberedEnabled } from "@/lib/calls/web-push";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -64,7 +66,7 @@ async function acceptWithToasts(c: IncomingCall) {
 /** What a page opened from a call notification does once the call is found ringing. */
 type OnArrival = "answer" | "decline" | null;
 
-const OPENED_TEXT = { missed: "Missed call", answeredElsewhere: "Answered on another device", declinedElsewhere: "Declined on another device" } as const;
+const OPENED_TEXT = { missed: "Missed call", answeredElsewhere: "Answered on another device", declinedElsewhere: "Declined on another device", otherAccount: "This call was for another account" } as const;
 
 function clock(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -196,6 +198,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     [enabled, onView],
   );
 
+  // Signed in (or opening a page signed in) with calls on for this account in this browser: this
+  // browser registers again, so signing out and back in, a dropped subscription or a new
+  // worker needs no visit to Settings. Another account on this computer stays off.
+  useEffect(() => {
+    if (!enabled) return;
+    const log = CALL_LOG ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
+    return onAuthStateChanged(mainAuth, (u) => {
+      if (u) void registerAgain(u, log);
+    });
+  }, [enabled]);
+
   // Incoming calls (phase 2): only in a browser that turned calls on (Settings).
   const ended = useRef(new Map<string, () => void>());
   useEffect(() => {
@@ -286,6 +299,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         const t0 = Date.now();
         const session = await openCallsSession(undefined, (m) => log?.(`incoming ${id}: ${m}`));
         const t1 = Date.now();
+        // Signed in as someone else (a shared computer): the call is not this account's to take.
+        if (r.to && r.to !== session.uid) {
+          log?.(`incoming ${id}: rang for another account: not answering`);
+          setNotice({ name: r.callerName, imageUrl: r.callerImageUrl, text: OPENED_TEXT.otherAccount });
+          return;
+        }
         const snap = await getDoc(doc(session.db, "room", r.roomId));
         verdict = openedVerdict(snap.exists() ? snap.data() : null, r.sentAt, Date.now());
         log?.(`incoming ${id}: checked (session ${t1 - t0} ms, room ${Date.now() - t1} ms): ${verdict}`);
@@ -307,7 +326,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     const fromNote = openedRingFrom(q);
     if (fromNote) {
       // Once: a reload must not ring it again.
-      for (const k of ["incoming", "room", "from", "name", "img", "at", "answer", "decline"]) q.delete(k);
+      for (const k of ["incoming", "room", "from", "name", "img", "at", "answer", "decline", "to"]) q.delete(k);
       window.history.replaceState(null, "", window.location.pathname + (q.size ? `?${q}` : ""));
       void openFromNotification(fromNote);
     }
