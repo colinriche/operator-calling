@@ -61,6 +61,9 @@ async function acceptWithToasts(c: IncomingCall) {
   }
 }
 
+/** What a page opened from a call notification does once the call is found ringing. */
+type OnArrival = "answer" | "decline" | null;
+
 const OPENED_TEXT = { missed: "Missed call", answeredElsewhere: "Answered on another device", declinedElsewhere: "Declined on another device" } as const;
 
 function clock(ms: number) {
@@ -198,7 +201,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (!enabled || !rememberedEnabled()) return;
     const log = CALL_LOG ? (s: string) => console.info(`[OpCall] ${s}`) : undefined;
 
-    const ringHere = async (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>, answerNow = false) => {
+    const ringHere = async (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>, now: OnArrival = null) => {
       let session: CallsSession;
       try {
         session = await openCallsSession();
@@ -225,9 +228,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       current.current = c;
       (window as unknown as { __operatorCall?: WebCall }).__operatorCall = c;
       c.ring();
-      if (answerNow) {
+      if (now === "answer") {
         log?.(`incoming ${p.callId.slice(0, 8)}: answered from the notification`);
         void acceptWithToasts(c);
+      } else if (now === "decline") {
+        log?.(`incoming ${p.callId.slice(0, 8)}: declined from the notification`);
+        void c.decline();
       }
       // Held until this call is over, so no other tab rings for it.
       await new Promise<void>((done) => ended.current.set(p.callId, done));
@@ -249,22 +255,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         log?.(`incoming ${p.callId.slice(0, 8)} not rung: stale`);
         return;
       }
-      ringOnce(p, false);
+      ringOnce(p, null);
     };
 
     // One tab rings: a Web Lock per call; the tab in front tries first, a hidden tab waits.
-    const ringOnce = (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>, answerNow: boolean) => {
+    const ringOnce = (p: Extract<ReturnType<typeof decodeCallPush>, { kind: "ring" }>, now: OnArrival) => {
       const locks = (navigator as Navigator & { locks?: LockManager }).locks;
       const wait = document.visibilityState === "visible" ? 0 : 400;
       setTimeout(() => {
         if (locks) {
           void locks.request(`operator-ring-${p.callId}`, { ifAvailable: true }, async (lock) => {
             if (!lock) return log?.(`incoming ${p.callId.slice(0, 8)}: another tab rings`);
-            await ringHere(p, answerNow);
+            await ringHere(p, now);
           });
         } else if (document.visibilityState === "visible") {
           // No Web Locks: only a tab in front rings.
-          void ringHere(p, answerNow);
+          void ringHere(p, now);
         }
       }, wait);
     };
@@ -273,7 +279,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     const openFromNotification = async (r: OpenedRing) => {
       opened.current = r.callId;
       const id = r.callId.slice(0, 8);
-      log?.(`incoming ${id}: opened from the notification${r.answer ? " (Answer)" : ""}`);
+      log?.(`incoming ${id}: opened from the notification${r.answer ? " (Answer)" : r.decline ? " (Decline)" : ""}`);
       let verdict: ReturnType<typeof openedVerdict>;
       try {
         const t0 = Date.now();
@@ -293,25 +299,29 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       }
       ringOnce(
         { kind: "ring", callId: r.callId, roomId: r.roomId, callerId: r.callerId, callerName: r.callerName, callerImageUrl: r.callerImageUrl, callType: "audio", sentAt: r.sentAt },
-        r.answer,
+        r.answer ? "answer" : r.decline ? "decline" : null,
       );
     };
     const q = new URLSearchParams(window.location.search);
     const fromNote = openedRingFrom(q);
     if (fromNote) {
       // Once: a reload must not ring it again.
-      for (const k of ["incoming", "room", "from", "name", "img", "at", "answer"]) q.delete(k);
+      for (const k of ["incoming", "room", "from", "name", "img", "at", "answer", "decline"]) q.delete(k);
       window.history.replaceState(null, "", window.location.pathname + (q.size ? `?${q}` : ""));
       void openFromNotification(fromNote);
     }
 
-    // The notification's Answer while this tab already rings for that call.
+    // The notification's Answer or Decline while this tab already rings for that call.
     const onAnswer = (e: MessageEvent) => {
-      const m = e.data as { source?: string; answer?: string } | null;
+      const m = e.data as { source?: string; answer?: string; decline?: string } | null;
       const c = current.current;
-      if (m?.source === "operator-calls" && m.answer && c instanceof IncomingCall && c.callId === m.answer && c.view().state.phase === "ringing") {
+      if (m?.source !== "operator-calls" || !(c instanceof IncomingCall) || c.view().state.phase !== "ringing") return;
+      if (m.answer && c.callId === m.answer) {
         log?.(`incoming ${m.answer.slice(0, 8)}: answered from the notification`);
         void acceptWithToasts(c);
+      } else if (m.decline && c.callId === m.decline) {
+        log?.(`incoming ${m.decline.slice(0, 8)}: declined from the notification`);
+        void c.decline();
       }
     };
     navigator.serviceWorker?.addEventListener("message", onAnswer);

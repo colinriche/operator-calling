@@ -540,7 +540,7 @@ export class IncomingCall extends WebCall {
     this.unwatch = null;
   }
 
-  /** Answers: claim, busy flag, the callee's P2P side (it answers the caller's offer). */
+  /** Answers: claim, then the busy flag; the callee's P2P side (it answers the caller's offer). */
   async accept(): Promise<"ok" | StartFailure | "not ringing"> {
     if (this.state.phase !== "ringing") return "not ringing";
     // This browser's own claim must not read as another device's.
@@ -553,12 +553,14 @@ export class IncomingCall extends WebCall {
       const won = await this.backend.claim(this.roomId, { device, notificationId: this.callId, callerId: this.peer.uid });
       this.claimed = won;
       this.say(won ? `call claimed for this browser` : "another device answered first: not answering");
+      // Busy only once the call is this browser's: a lost claim leaves the flag to the device
+      // that won (it marks the same room), and a refused one leaves no stale flag behind.
+      if (won) this.backend.markBusy(this.roomId).catch((e) => this.say(`markBusy failed: ${e?.code ?? e}`));
       return won;
     })();
     claim.catch(() => {}); // the transport reports it
     this.claiming = claim;
     this.makeTransport(false, () => claim);
-    this.backend.markBusy(this.roomId).catch((e) => this.say(`markBusy failed: ${e?.code ?? e}`));
     return (await this.startTransport()) ?? "ok";
   }
 

@@ -126,7 +126,7 @@ describe("browser support", () => {
 });
 
 describe("a ring opened from the notification (phase 3)", () => {
-  const ring = { callId: "c-1", roomId: "r-1", callerId: "caller-uid", callerName: "Ada Caller", callerImageUrl: "https://example.test/ada.png", sentAt: 1_800_000_000_000, answer: true };
+  const ring = { callId: "c-1", roomId: "r-1", callerId: "caller-uid", callerName: "Ada Caller", callerImageUrl: "https://example.test/ada.png", sentAt: 1_800_000_000_000, answer: true, decline: false };
 
   it("the page reads back what the notification passed", () => {
     expect(openedRingFrom(new URLSearchParams(openedRingQuery(ring)))).toEqual(ring);
@@ -137,10 +137,18 @@ describe("a ring opened from the notification (phase 3)", () => {
     } as never);
   });
 
+  it("the notification's Decline: decline on arrival, never with Answer", () => {
+    expect(openedRingFrom(new URLSearchParams(openedRingQuery({ ...ring, answer: false, decline: true })))).toMatchObject({ answer: false, decline: true });
+    expect(openedRingFrom(new URLSearchParams(openedRingQuery({ ...ring, answer: true, decline: true })))).toMatchObject({ answer: true, decline: false });
+    expect(openedRingFrom(new URLSearchParams("incoming=c&room=r&from=u&answer=1&decline=1"))).toMatchObject({ answer: true, decline: false });
+  });
+
   it("the service worker builds the same query", () => {
     const sw = fs.readFileSync(path.join(__dirname, "../public/operator-calls-sw.js"), "utf8");
     for (const k of [/incoming:/, /room:/, /from:/, /\n\s+name,\n/, /at:/, /"img"/, /"answer"/]) expect(sw).toMatch(k);
     expect(sw).toContain("/dashboard/calls?");
+    expect(sw).toContain('{ action: "decline", title: "Decline" }');
+    expect(sw).toContain('"&decline=1"');
   });
 
   it("anything else is not an opened ring; only https images", () => {

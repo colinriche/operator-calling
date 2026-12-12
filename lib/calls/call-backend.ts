@@ -11,6 +11,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -329,29 +330,30 @@ export class CallBackend {
   async claim(roomId: string, c: { device: string; notificationId: string; callerId: string; declined?: boolean }): Promise<boolean> {
     const ref = doc(this.db, "room", roomId);
     const t0 = Date.now();
-    try {
+    const won = await claimWhenRoomExists({
       // One write, no read first: the rules keep a claim once written (firestore.rules
       // answerClaimKept), so a second device's write is refused. A one-write transaction
       // commits at once (a plain update waits for the write stream; slow on a phone).
-      await runTransaction(this.db, async (tx) => {
-        tx.update(ref, {
-          // A decline claims too, marked: the other devices stop as declined elsewhere.
-          answeredBy: {
-            uid: this.myUid, device: c.device, at: serverTimestamp(), notificationId: c.notificationId, callerId: c.callerId,
-            ...(c.declined ? { declined: true } : {}),
-          },
-        });
-      });
-      this.log(`claim written (${Date.now() - t0} ms)`);
-      return true;
-    } catch (e) {
-      const code = (e as { code?: string }).code;
-      if (code === "not-found") throw new Error("room gone");
-      if (code !== "permission-denied") throw e;
-      // Refused: a claim is there already. Ours (an earlier try that did land), or another device's.
-      const by = (await getDoc(ref)).data()?.answeredBy as { uid?: string; device?: string } | undefined;
-      return !!by && by.uid === this.myUid && by.device === c.device;
-    }
+      write: () =>
+        runTransaction(this.db, async (tx) => {
+          tx.update(ref, {
+            // A decline claims too, marked: the other devices stop as declined elsewhere.
+            answeredBy: {
+              uid: this.myUid, device: c.device, at: serverTimestamp(), notificationId: c.notificationId, callerId: c.callerId,
+              ...(c.declined ? { declined: true } : {}),
+            },
+          });
+        }),
+      read: async () => {
+        const snap = await getDoc(ref);
+        return { exists: snap.exists(), by: snap.data()?.answeredBy as ClaimHolder | undefined };
+      },
+      roomAppears: (ms) => roomAppears(ref, ms),
+      mine: (by) => by.uid === this.myUid && by.device === c.device,
+      log: (s) => this.log(s),
+    });
+    if (won) this.log(`claim written (${Date.now() - t0} ms)`);
+    return won;
   }
 
   /** Clears this user's busy flag for [roomId] only (a browser that stopped before it took the call). */
@@ -418,4 +420,58 @@ export class CallBackend {
     );
     await updateDoc(mRef, docs.metricsSide);
   }
+}
+
+type ClaimHolder = { uid?: string; device?: string };
+
+/** How long an answer waits for a room the caller has not written yet. */
+export const CLAIM_ROOM_WAIT_MS = 15000;
+
+/**
+ * Claims a call's room for this device. The ring push can beat the caller's room: a caller's
+ * browser writes it only once its microphone is open, after a permission prompt the first
+ * time. The rules refuse a write to a room that is not there (permission-denied, as for a
+ * claim already taken), so a refusal with no room waits for the room, then tries once more.
+ * True: this device holds the claim. False: another device answered first. Throws "room gone"
+ * when the room went, or never came.
+ */
+export async function claimWhenRoomExists(d: {
+  write: () => Promise<unknown>;
+  read: () => Promise<{ exists: boolean; by?: ClaimHolder }>;
+  roomAppears: (ms: number) => Promise<boolean>;
+  mine: (by: ClaimHolder) => boolean;
+  log?: (s: string) => void;
+  waitMs?: number;
+}): Promise<boolean> {
+  for (let waited = false; ; waited = true) {
+    try {
+      await d.write();
+      return true;
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (code === "not-found") throw new Error("room gone");
+      if (code !== "permission-denied") throw e;
+    }
+    // Refused: a claim is there already (ours, from an earlier try that did land, or another
+    // device's), or the room is not there.
+    const r = await d.read();
+    if (r.exists) return !!r.by && d.mine(r.by);
+    if (waited) throw new Error("room gone");
+    d.log?.("claim: the room is not there yet, waiting for the caller");
+    if (!(await d.roomAppears(d.waitMs ?? CLAIM_ROOM_WAIT_MS))) throw new Error("room gone: the caller never wrote it");
+  }
+}
+
+function roomAppears(ref: ReturnType<typeof doc>, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let stop: (() => void) | null = null;
+    const done = (v: boolean) => {
+      clearTimeout(timer);
+      stop?.();
+      stop = null;
+      resolve(v);
+    };
+    const timer = setTimeout(() => done(false), ms);
+    stop = onSnapshot(ref, (snap) => snap.exists() && done(true), () => done(false));
+  });
 }
