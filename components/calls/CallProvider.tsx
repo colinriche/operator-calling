@@ -113,11 +113,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (v.state.phase === "ended") {
       if (dismiss.current) clearTimeout(dismiss.current);
       // "Call ended" stays readable briefly; a reason ("No answer") gets longer (call_overlay.dart).
+      // "Declined" longest: a page opened by the notification's Decline shows nothing else.
       const reason = v.status !== "Call ended";
       dismiss.current = setTimeout(() => {
         current.current = null;
         setView(null);
-      }, reason ? 2500 : 1500);
+      }, v.status === "Declined" ? 4000 : reason ? 2500 : 1500);
     }
   }, []);
 

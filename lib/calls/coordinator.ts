@@ -173,6 +173,8 @@ export function endText(s: CallState): string | null {
       return "Answered on another device";
     case "declinedElsewhere":
       return "Declined on another device";
+    case "declined":
+      return "Declined";
     default:
       return null;
   }
