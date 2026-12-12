@@ -55,6 +55,17 @@ function notificationLook(data, sentAt) {
   };
 }
 
+// The page's notes (Cache storage): "/__signedout" present = nobody is signed in for calls here
+// (show nothing); "/__account" = the account this browser rings for (see web-push.ts).
+async function note(key) {
+  try {
+    const hit = await (await caches.open("operator-calls-state")).match(key);
+    return hit ? await hit.text() : null;
+  } catch {
+    return null;
+  }
+}
+
 async function handle(data) {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const w of windows) w.postMessage({ source: "operator-calls", data });
@@ -72,6 +83,7 @@ async function handle(data) {
 
   const sentAt = Number(data.timestamp) || 0;
   if (sentAt && Math.abs(Date.now() - sentAt) > RING_FRESH_MS) return; // a late ring: nothing to answer
+  if ((await note("/__signedout")) !== null) return; // signed out here: nobody to ring
   if (windows.some((w) => w.visibilityState === "visible")) return; // the open tab rings
 
   const name = data.name || data.username || "Someone";
@@ -82,6 +94,8 @@ async function handle(data) {
     name,
     at: String(sentAt || Date.now()),
   });
+  const to = await note("/__account");
+  if (to) q.set("to", to); // the account this browser rings for: a page opened by another account says so
   if (data.imageUrl) q.set("img", data.imageUrl);
   const url = "/dashboard/calls?" + q.toString();
   const declineUrl = url + "&decline=1";

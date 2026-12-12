@@ -49,6 +49,9 @@ export function DashboardNav() {
   }, [pathname]);
 
   async function handleSignOut() {
+    // Calls in this browser stop first: the push registration goes with the sign-out.
+    const who = auth.currentUser;
+    if (who && webCallsEnabled()) await import("@/lib/calls/web-push").then((m) => m.releaseBrowserCalls(who)).catch(() => undefined);
     await signOut(auth);
     markSignedOut();
     router.push("/");

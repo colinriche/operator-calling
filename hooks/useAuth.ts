@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { onAuthStateChanged, signOut, User } from "firebase/auth";
 import { doc, getDoc, collection, query, where, getDocs } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { webCallsEnabled } from "@/lib/calls/flag";
 import { markSignedIn, markSignedOut } from "@/lib/session-cookie";
 import { forgetAll, isFresh, recall, remember } from "@/lib/page-cache";
 import type { UserProfile } from "@/types";
@@ -143,6 +144,7 @@ export function useAuth(): AuthState {
   const apply = useCallback(async (u: User, r: ProfileResult | "archived") => {
     if (r === "archived") {
       forgetAll();
+      if (webCallsEnabled()) await import("@/lib/calls/web-push").then((m) => m.releaseBrowserCalls(u)).catch(() => undefined);
       await signOut(auth);
       return;
     }
