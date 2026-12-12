@@ -37,6 +37,24 @@ async function logEnd(tag, note) {
   }
 }
 
+// The notification's look (the browser and the system draw it; only these are ours).
+// A direct call or a callback shows the caller's photo when there is one, with the Operator
+// badge; anything else (and no photo) shows the Operator app icon.
+const APP_ICON = "/icons/notify-icon.png";
+const BADGE = "/icons/notify-badge.png";
+function notificationLook(data, sentAt) {
+  // A direct ring ("join"; a callback is one with its own ringText), not a group's.
+  const personal = data.callAction === "join" && !data.groupId;
+  const photo = personal && /^https:\/\//.test(data.imageUrl || "") ? data.imageUrl : null;
+  return {
+    body: (data.ringText || "Incoming call") + " · Operator",
+    icon: photo || APP_ICON,
+    badge: BADGE,
+    vibrate: [400, 200, 400, 200, 400],
+    timestamp: sentAt || Date.now(),
+  };
+}
+
 async function handle(data) {
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const w of windows) w.postMessage({ source: "operator-calls", data });
@@ -68,12 +86,11 @@ async function handle(data) {
   const url = "/dashboard/calls?" + q.toString();
   const declineUrl = url + "&decline=1";
   q.set("answer", "1");
-  await self.registration.showNotification(name + " is calling", {
-    body: "Operator call",
+  await self.registration.showNotification(name, {
+    ...notificationLook(data, sentAt),
     tag,
     renotify: true,
     requireInteraction: true,
-    icon: data.imageUrl || undefined,
     actions: [
       { action: "answer", title: "Answer" },
       { action: "decline", title: "Decline" },
