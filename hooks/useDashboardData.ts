@@ -5,6 +5,8 @@ import { collection, getDocs, limit, orderBy, query, where, type Query } from "f
 import { auth, db } from "@/lib/firebase";
 import { recall, remember } from "@/lib/page-cache";
 import { useAuth } from "@/hooks/useAuth";
+import { webCallsEnabled } from "@/lib/calls/flag";
+import { historyAccountFor, openCallsSession } from "@/lib/calls/session";
 import {
   callsFromCallbacks,
   callsFromHistory,
@@ -77,9 +79,12 @@ export function useDashboardData(): DashboardDataState {
       if (shown) setState(shown);
       else setState((prev) => ({ ...prev, loading: true, error: null }));
       const failures: string[] = [];
+      // Calls made in this browser as the app account are logged under that account.
+      const mine = await historyAccountFor(uid, db, { enabled: webCallsEnabled(), open: () => openCallsSession() });
+      if (cancelled) return;
       const [history, groupCalls, callbacks, requests, invites, groups] = await Promise.all([
         rows(
-          query(collection(db, "callHistory"), where("participants", "array-contains", uid), orderBy("startedAt", "desc"), limit(100)),
+          query(collection(mine.db, "callHistory"), where("participants", "array-contains", mine.uid), orderBy("startedAt", "desc"), limit(100)),
           failures,
           "call history"
         ),
@@ -101,7 +106,7 @@ export function useDashboardData(): DashboardDataState {
 
       const now = new Date();
       const allCalls = [
-        ...callsFromHistory(uid, history),
+        ...callsFromHistory(mine.uid, history),
         ...callsFromScheduledGroupCalls(groupCalls, now),
         ...callsFromCallbacks(callbacks),
       ].sort((a, b) => b.sortAt.getTime() - a.sortAt.getTime());
