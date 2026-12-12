@@ -349,6 +349,7 @@ describe("incoming call state machine (engine.dart, WEB-CALL-2)", () => {
     const d = run([{ kind: "incoming" }, { kind: "decline" }]);
     expect(d.s.endReason).toBe("declined");
     expect(signalsRemote("declined")).toBe(true);
+    expect(statusText(run([{ kind: "incoming" }, { kind: "decline" }, { kind: "teardownDone" }]).s)).toBe("Declined");
     expect(run([{ kind: "incoming" }, { kind: "accept" }, { kind: "hangup" }]).s.endReason).toBe("localHangup");
   });
 

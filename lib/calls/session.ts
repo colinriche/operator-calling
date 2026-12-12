@@ -160,3 +160,26 @@ export async function closeCallsSession(): Promise<void> {
   const app = getApps().find((a) => a.name === CALLS_APP_NAME);
   if (app) await signOut(getAuth(app)).catch(() => {});
 }
+
+/**
+ * Where this sign-in's call history is. A website sign-in that calls as an app account of the
+ * same number (another uid) has its calls logged under that account, and only the calls
+ * session may read them. Anything else (web calls off, the same uid, no session): the
+ * sign-in's own.
+ */
+export async function historyAccountFor<D>(
+  webUid: string,
+  own: D,
+  d: { enabled: boolean; open: () => Promise<{ uid: string; db: D }>; timeoutMs?: number },
+): Promise<{ uid: string; db: D }> {
+  if (!d.enabled) return { uid: webUid, db: own };
+  try {
+    const s = await Promise.race([
+      d.open(),
+      new Promise<never>((_, no) => setTimeout(() => no(new Error("timed out")), d.timeoutMs ?? 8000)),
+    ]);
+    return s.uid && s.uid !== webUid ? { uid: s.uid, db: s.db } : { uid: webUid, db: own };
+  } catch {
+    return { uid: webUid, db: own };
+  }
+}
