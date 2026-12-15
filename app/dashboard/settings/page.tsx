@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { TestAudioCard } from "@/components/dashboard/TestAudioCard";
 import { BrowserCallsCard } from "@/components/dashboard/BrowserCallsCard";
 import { webCallsEnabled } from "@/lib/calls/flag";
 
@@ -15,6 +16,7 @@ export default function SettingsPage() {
 
       <div className="space-y-4">
         {webCallsEnabled() && <BrowserCallsCard />}
+        <TestAudioCard />
         <div className="bg-card rounded-2xl p-5 border border-border/60 flex items-center justify-between">
           <div>
             <p className="font-semibold text-sm text-foreground">Profile and preferences</p>
