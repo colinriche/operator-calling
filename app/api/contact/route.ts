@@ -3,6 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { CONTACT_MESSAGES, validateContact } from "@/lib/contact";
 import { sendContactEmail } from "@/lib/email/send";
 import { CONTACT_LIMITS, checkRateLimit } from "@/lib/rate-limit";
+import { STARTUP_INCIDENTS } from "@/lib/startup-errors";
 import { COLLECTIONS } from "@/lib/waitlist/constants";
 import { waitlistDb } from "@/lib/waitlist/server";
 import { visitorHashFrom } from "@/lib/waitlist/source-code";
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
-  const { name, email, message } = result.value;
+  const { name, email, message, incidentRef, shareDiagnostics } = result.value;
 
   try {
     const db = waitlistDb();
@@ -56,19 +57,51 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // From the app's error page: the facts come from OUR record of that reference, never
+    // from the request, and are attached only if the person agreed on the form.
+    let diagnostics: Record<string, string> | undefined;
+    let incidentFound = false;
+    if (incidentRef) {
+      const snap = await db.collection(STARTUP_INCIDENTS).doc(incidentRef).get();
+      incidentFound = snap.exists;
+      if (snap.exists && shareDiagnostics) {
+        const d = snap.data()!;
+        diagnostics = {
+          code: String(d.code ?? ""),
+          device: String(d.device ?? ""),
+          os: `${d.os ?? ""} ${d.osVersion ?? ""}`.trim(),
+          appVersion: `${d.appVersion ?? ""} (${d.build ?? ""})`,
+        };
+      }
+    }
+
     const ref = await db.collection(CONTACT_MESSAGES).add({
-      name,
+      name: name || "Not given",
       email,
       message,
       emailStatus: "pending",
       createdAt: FieldValue.serverTimestamp(),
+      ...(incidentRef ? { incidentRef, incidentFound, shareDiagnostics: !!shareDiagnostics, ...(diagnostics ? { diagnostics } : {}) } : {}),
     });
+    if (incidentRef && incidentFound) {
+      // Link the report to the message so the admin page can show "this person wrote in".
+      await db.collection(STARTUP_INCIDENTS).doc(incidentRef).set({ contactMessageId: ref.id }, { merge: true });
+    }
 
     const sent = await sendContactEmail({
       to: INBOX,
-      replyTo: email,
-      subject: `Operator contact form: ${name}`,
-      text: `From: ${name} <${email}>\n\n${message}\n\n(Saved as contactMessages/${ref.id})`,
+      replyTo: email || undefined,
+      subject: `Operator contact form: ${name || "Not given"}`,
+      text:
+        `From: ${name || "Not given"} <${email || "no reply address given"}>\n\n${message}\n\n` +
+        (incidentRef
+          ? `Error reference: ${incidentRef}${incidentFound ? "" : " (report not received yet)"}\n` +
+            (diagnostics
+              ? `Diagnostics: ${diagnostics.code}, ${diagnostics.device}, ${diagnostics.os}, app ${diagnostics.appVersion}\n`
+              : "") +
+            "\n"
+          : "") +
+        `(Saved as contactMessages/${ref.id})`,
     });
 
     await ref.set(

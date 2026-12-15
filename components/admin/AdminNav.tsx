@@ -50,6 +50,7 @@ const adminNav: NavItem[] = [
   { href: "/admin/moderation", icon: Shield, label: "Moderation" },
   { href: "/admin/settings", icon: Settings, label: "Group settings" },
   { href: "/admin/outreach", icon: Megaphone, label: "Outreach", requiresAdmin: true },
+  { href: "/admin/startup-errors", icon: Flag, label: "Startup errors", requiresAdmin: true },
   // Moderation queue, with the unresolved count as a badge. Inside Super Admin,
   // so super admins only.
   { href: "/admin/super/reports", icon: Flag, label: "Reports", requiresSuper: true, badge: true, prefix: true },

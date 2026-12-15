@@ -1,13 +1,38 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle, Loader2 } from "lucide-react";
 import type { ContactErrors } from "@/lib/contact";
 
 const inputClass =
   "w-full px-3 rounded-lg border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40";
 
+const REF_RE = /^[A-Z2-7]{10}$/;
+
+interface IncidentFacts {
+  found: boolean;
+  code?: string;
+  device?: string;
+  os?: string;
+  appVersion?: string;
+}
+
 export function ContactForm() {
+  // From the app's error page: /faq?ref=XXXXXXXXXX#contact. Only this opaque reference is in
+  // the link; the facts below are looked up from our own record of it.
+  const [incidentRef, setIncidentRef] = useState("");
+  const [facts, setFacts] = useState<IncidentFacts | null>(null);
+  const [shareDiagnostics, setShareDiagnostics] = useState(true);
+  useEffect(() => {
+    const ref = (new URLSearchParams(window.location.search).get("ref") ?? "").toUpperCase();
+    if (!REF_RE.test(ref)) return;
+    setIncidentRef(ref);
+    fetch(`/api/contact/incident?ref=${ref}`)
+      .then((r) => r.json() as Promise<IncidentFacts>)
+      .then(setFacts)
+      .catch(() => setFacts({ found: false }));
+  }, []);
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
@@ -25,7 +50,7 @@ export function ContactForm() {
       const res = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, message, website: honeypot }),
+        body: JSON.stringify({ name, email, message, website: honeypot, ...(incidentRef ? { incidentRef, shareDiagnostics } : {}) }),
       });
       const data = (await res.json()) as { error?: string; fields?: ContactErrors };
       if (!res.ok) {
@@ -49,7 +74,14 @@ export function ContactForm() {
           Message sent
         </h3>
         <p className="text-sm text-muted-foreground">
-          Thanks - we&apos;ll reply to the email address you gave.
+          {email
+            ? "Thanks - we'll reply to the email address you gave."
+            : "Thanks - we have your message. You did not give an email address, so we cannot reply."}
+          {incidentRef && (
+            <span className="block mt-2">
+              Your reference is <strong>{incidentRef}</strong>.
+            </span>
+          )}
         </p>
       </div>
     );
@@ -76,9 +108,40 @@ export function ContactForm() {
         />
       </div>
 
+      {incidentRef && (
+        <div data-testid="contact-diagnostics" className="rounded-xl border border-border bg-muted/40 p-4 text-sm space-y-2">
+          <p className="font-medium text-foreground">
+            You came here from an error in the Operator app. Reference: <strong>{incidentRef}</strong>
+          </p>
+          {facts?.found ? (
+            <>
+              <p className="text-muted-foreground">If you leave this ticked, we will send these details with your message:</p>
+              <ul className="text-muted-foreground list-disc pl-5">
+                <li>Error code: {facts.code}</li>
+                <li>Device: {facts.device}</li>
+                <li>Operating system: {facts.os}</li>
+                <li>App version: {facts.appVersion}</li>
+              </ul>
+              <label className="flex items-center gap-2 text-foreground">
+                <input type="checkbox" checked={shareDiagnostics} onChange={(e) => setShareDiagnostics(e.target.checked)} />
+                Send these details with my message
+              </label>
+            </>
+          ) : facts ? (
+            <p className="text-muted-foreground">
+              We have not received the report for this reference yet (the app may be offline). You can still write to us:
+              we will send the reference and match it when the report arrives.
+            </p>
+          ) : (
+            <p className="text-muted-foreground">Checking…</p>
+          )}
+          <p className="text-muted-foreground">No account details, passwords or logs are included.</p>
+        </div>
+      )}
+
       <div>
         <label htmlFor="contact-name" className="block text-sm font-medium text-foreground mb-1.5">
-          Name
+          Name{incidentRef ? " (optional)" : ""}
         </label>
         <input
           id="contact-name"
@@ -95,7 +158,7 @@ export function ContactForm() {
 
       <div>
         <label htmlFor="contact-email" className="block text-sm font-medium text-foreground mb-1.5">
-          Email
+          Email{incidentRef ? " (optional, only if you would like a reply)" : ""}
         </label>
         <input
           id="contact-email"

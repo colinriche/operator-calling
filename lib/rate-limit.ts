@@ -86,6 +86,15 @@ export const CONTACT_LIMITS = {
   submit: { limit: 3, windowSeconds: 60 * 10 },
 } as const;
 
+/** Limits for the public startup-error endpoints (app reports, contact-form lookups). */
+export const STARTUP_LIMITS = {
+  /** Per install: an app that keeps failing must not fill the table. */
+  reportInstall: { limit: 20, windowSeconds: 60 * 60 },
+  /** Per hashed IP, across installs. */
+  reportIp: { limit: 60, windowSeconds: 60 * 60 },
+  lookup: { limit: 30, windowSeconds: 60 * 10 },
+} as const;
+
 /** Limits for the public waitlist endpoints, per hashed IP. */
 export const WAITLIST_LIMITS = {
   register: { limit: 5, windowSeconds: 60 * 10 },

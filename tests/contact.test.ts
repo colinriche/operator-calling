@@ -38,3 +38,22 @@ describe("validateContact", () => {
     expect(r.ok).toBe(false);
   });
 });
+
+describe("validateContact with an incident reference", () => {
+  const base = { message: "The app would not start on my tablet." };
+  it("needs no name or email when a valid reference comes with it", () => {
+    const r = validateContact({ ...base, incidentRef: "abcdefgh23", shareDiagnostics: true });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.value.incidentRef).toBe("ABCDEFGH23");
+      expect(r.value.shareDiagnostics).toBe(true);
+    }
+  });
+  it("still checks an email that is given", () => {
+    const r = validateContact({ ...base, incidentRef: "ABCDEFGH23", email: "nope" });
+    expect(r.ok).toBe(false);
+  });
+  it("ignores a malformed reference and then needs name and email", () => {
+    expect(validateContact({ ...base, incidentRef: "short" }).ok).toBe(false);
+  });
+});
