@@ -20,6 +20,8 @@ export type Timer = "dial" | "ring" | "prepare" | "connect" | "reconnect";
 export const TIMEOUTS: Record<Timer, number> = { dial: 60_000, ring: 60_000, prepare: 15_000, connect: 20_000, reconnect: 30_000 };
 
 export interface CallState {
+  /** Media came up before the answer (or this side's setup) was processed. */
+  mediaUp?: boolean;
   phase: Phase;
   endReason?: EndReason;
   wasConnected: boolean;
@@ -69,18 +71,24 @@ export function reduce(s: CallState, e: CallEvent): { state: CallState; effects:
       return end(s, s.phase === "ringing" ? "declined" : "localHangup");
     case "remoteAnswered":
       if (s.phase !== "dialing") return ignore("not dialing");
+      if (s.mediaUp) return { state: { ...s, phase: "connected", wasConnected: true }, effects: [{ kind: "cancel", timer: "dial" }] };
       return { state: { ...s, phase: "connecting" }, effects: [{ kind: "cancel", timer: "dial" }, { kind: "start", timer: "connect" }] };
     case "transportReady":
       if (s.phase !== "preparing") return ignore("not preparing");
+      if (s.mediaUp) return { state: { ...s, phase: "connected", wasConnected: true }, effects: [{ kind: "cancel", timer: "prepare" }] };
       return { state: { ...s, phase: "connecting" }, effects: [{ kind: "cancel", timer: "prepare" }, { kind: "start", timer: "connect" }] };
     case "mediaConnected":
       if (s.phase === "connected") return ignore("already connected");
+      if (s.phase === "dialing" || s.phase === "preparing") {
+        return { state: { ...s, mediaUp: true }, effects: [{ kind: "ignored", why: `media up while ${s.phase}: remembered` }] };
+      }
       if (s.phase !== "connecting" && s.phase !== "reconnecting") return ignore(`media up while ${s.phase}`);
       return {
         state: { ...s, phase: "connected", wasConnected: true },
         effects: [{ kind: "cancel", timer: s.phase === "connecting" ? "connect" : "reconnect" }],
       };
     case "mediaLost":
+      if (s.mediaUp && (s.phase === "dialing" || s.phase === "preparing")) return { state: { ...s, mediaUp: false }, effects: [] };
       if (s.phase !== "connected") return ignore(`media lost while ${s.phase}`);
       return { state: { ...s, phase: "reconnecting" }, effects: [{ kind: "start", timer: "reconnect" }] };
     case "hangup":

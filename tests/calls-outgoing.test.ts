@@ -256,6 +256,18 @@ describe("outgoing call state machine (engine.dart)", () => {
     expect(statusText(gone.s)).toBe("Call failed");
   });
 
+  it("media up before the answer: connects when the answer arrives, leaving no connect timer", () => {
+    const { s, effects } = run([{ kind: "dial" }, { kind: "mediaConnected" }, { kind: "remoteAnswered" }]);
+    expect(s.phase).toBe("connected");
+    expect(s.wasConnected).toBe(true);
+    expect(effects).not.toContainEqual({ kind: "start", timer: "connect" });
+  });
+
+  it("media lost again before the answer: waits for it as before", () => {
+    const { s } = run([{ kind: "dial" }, { kind: "mediaConnected" }, { kind: "mediaLost" }, { kind: "remoteAnswered" }]);
+    expect(s.phase).toBe("connecting");
+  });
+
   it("stale timers, double ends and late events are ignored", () => {
     const { s, effects } = run([
       { kind: "dial" },
