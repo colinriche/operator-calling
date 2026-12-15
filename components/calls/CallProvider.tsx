@@ -102,9 +102,31 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   // Closing the tab mid-call: hang up, so the other side is not left waiting for the heartbeat.
   // Not while it rings: the user's phone may still answer.
+  // The page's own hang-up is a chain of network steps a closing tab does not finish (the
+  // busy flag stayed set and the room alive), so a small beacon also asks the server to end
+  // this user's call. It needs a sign-in token ready in advance: a closing page cannot wait
+  // for one. Kept fresh while a call is live.
+  const closeToken = useRef<string | null>(null);
+  const callLive = view !== null && view.state.phase !== "ended";
+  useEffect(() => {
+    if (!callLive) { closeToken.current = null; return; }
+    let stop = false;
+    const refresh = () => mainAuth.currentUser?.getIdToken().then((t) => { if (!stop) closeToken.current = t; }).catch(() => {});
+    refresh();
+    const t = setInterval(refresh, 20 * 60_000);
+    return () => { stop = true; clearInterval(t); };
+  }, [callLive]);
+
   useEffect(() => {
     const onUnload = () => {
-      if (current.current?.view().state.phase !== "ringing") current.current?.hangup();
+      const c = current.current;
+      if (c?.view().state.phase === "ringing") return;
+      if (c && closeToken.current) {
+        try {
+          navigator.sendBeacon("/api/calls/end-on-close", JSON.stringify({ token: closeToken.current, roomId: c.roomId, callId: c.callId }));
+        } catch { /* the in-page hang-up below is still tried */ }
+      }
+      c?.hangup();
     };
     window.addEventListener("pagehide", onUnload);
     return () => window.removeEventListener("pagehide", onUnload);

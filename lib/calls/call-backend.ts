@@ -20,6 +20,7 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { functionsBaseUrl } from "./session";
+import { staleBecauseRoomGone } from "./end-on-close";
 
 export interface Callee {
   uid: string;
@@ -274,9 +275,28 @@ export class CallBackend {
     } catch (e) {
       this.log(`checkCall failed (${e instanceof Error ? e.name : e}): going ahead, as the app`);
     }
-    if (busyNow(d, now)) return { status: "busy" };
+    if (busyNow(d, now) && !(await this.busyFlagIsStale(d, now))) return { status: "busy" };
     if (dndNow(d, now)) return { status: "doNotDisturb" };
     return { status: "ok", callee: calleeFromDoc(uid, d) };
+  }
+
+  /**
+   * An inCall flag whose room no longer exists is left over from a call that ended without
+   * clearing it (a closed tab, a crash): not busy. Any doubt (a read that fails, a call that
+   * only just started, an auto-queue flag) keeps the old answer, busy.
+   */
+  private async busyFlagIsStale(d: Record<string, unknown>, now: number): Promise<boolean> {
+    if (d.inAutoQueue === true) return false;
+    const room = typeof d.currentCallId === "string" ? d.currentCallId : "";
+    if (!room) return false;
+    try {
+      const exists = (await getDoc(doc(this.db, "room", room))).exists();
+      const stale = staleBecauseRoomGone(d, exists, millisOf(d.callStartedAt), now);
+      if (stale) this.log("busy flag is stale (its room is gone): treating the user as free");
+      return stale;
+    } catch {
+      return false;
+    }
   }
 
   private async push(callee: Callee, callAction: "join" | "end", callId: string, roomId: string) {
