@@ -33,6 +33,27 @@ export function ContactForm() {
       .catch(() => setFacts({ found: false }));
   }, []);
 
+  // Signed in already? Offer the name and email from the person's OWN session in this browser.
+  // Nothing is looked up on a server, nothing is in the link, and an anonymous visitor gets
+  // nothing. It only fills empty boxes, and they can change or clear them before sending.
+  const [prefilled, setPrefilled] = useState(false);
+  useEffect(() => {
+    if (!incidentRef) return;
+    let off: (() => void) | undefined;
+    let cancelled = false;
+    void (async () => {
+      const [{ auth }, { onAuthStateChanged }] = await Promise.all([import("@/lib/firebase"), import("firebase/auth")]);
+      if (cancelled) return;
+      off = onAuthStateChanged(auth, (u) => {
+        if (!u) return;
+        if (u.displayName) setName((cur) => cur || u.displayName!);
+        if (u.email) setEmail((cur) => cur || u.email!);
+        if (u.displayName || u.email) setPrefilled(true);
+      });
+    })().catch(() => undefined);
+    return () => { cancelled = true; off?.(); };
+  }, [incidentRef]);
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
@@ -137,6 +158,12 @@ export function ContactForm() {
           )}
           <p className="text-muted-foreground">No account details, passwords or logs are included.</p>
         </div>
+      )}
+
+      {prefilled && (
+        <p data-testid="contact-prefilled" className="text-xs text-muted-foreground">
+          We filled in your name and email from your signed-in account. Change or clear them if you prefer.
+        </p>
       )}
 
       <div>
