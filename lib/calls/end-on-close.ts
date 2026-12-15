@@ -11,7 +11,7 @@ export interface EndOnCloseInput {
   /** The signed-in user's own record (currentCallId), or null when it does not exist. */
   user: { currentCallId?: unknown } | null;
   /** The room, or null when it is already gone. */
-  room: { participants?: unknown } | null;
+  room: { participants?: unknown; [k: string]: unknown } | null;
 }
 
 export interface EndOnClosePlan {
@@ -29,15 +29,17 @@ export function validIds(roomId: unknown, callId: unknown): boolean {
 
 /**
  * Only the user's own call: the busy flag is cleared when it names this call, and the room is
- * deleted only when the user is one of its participants. A beacon for anyone else's call does
- * nothing.
+ * deleted when the user's record names it (both sides' busy flag holds the room id) or the
+ * room lists the user as a participant. A beacon for anyone else's call does nothing. The
+ * room itself carries no caller/callee fields to check, which is why the user's own record is
+ * the evidence.
  */
 export function planEndOnClose(i: EndOnCloseInput): EndOnClosePlan {
   const current = i.user?.currentCallId;
   const mine = current === i.roomId || current === i.callId;
   const parts = Array.isArray(i.room?.participants) ? (i.room!.participants as unknown[]) : [];
   const inRoom = parts.includes(i.uid);
-  return { clearBusy: mine, deleteRoom: i.room !== null && inRoom };
+  return { clearBusy: mine, deleteRoom: i.room !== null && (mine || inRoom) };
 }
 
 /**

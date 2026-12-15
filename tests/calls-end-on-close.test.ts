@@ -12,6 +12,9 @@ describe("planEndOnClose", () => {
   it("someone else's room is never deleted, and another call's flag is kept", () => {
     expect(planEndOnClose({ ...base, user: { currentCallId: "other" }, room: { participants: ["u2", "u3"] } })).toEqual({ clearBusy: false, deleteRoom: false });
   });
+  it("the room has no participant list: my own busy flag naming it is enough to delete it", () => {
+    expect(planEndOnClose({ ...base, user: { currentCallId: "r1" }, room: { offer: {} } })).toEqual({ clearBusy: true, deleteRoom: true });
+  });
   it("room already gone: only the flag", () => {
     expect(planEndOnClose({ ...base, user: { currentCallId: "r1" }, room: null })).toEqual({ clearBusy: true, deleteRoom: false });
   });
