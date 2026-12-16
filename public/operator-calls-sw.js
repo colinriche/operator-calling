@@ -137,7 +137,9 @@ self.addEventListener("notificationclick", (event) => {
     if (ringing) {
       await ringing.focus();
       // Answer: that tab answers the call it rings for.
-      if (event.action === "answer") ringing.postMessage({ source: "operator-calls", answer: d.notificationId || d.roomId });
+      // `open` lets a page that is not holding the ring (reloaded or frozen in the background)
+      // answer from the link instead of dropping the message.
+      if (event.action === "answer") ringing.postMessage({ source: "operator-calls", answer: d.notificationId || d.roomId, open: d.answerUrl || null });
       return;
     }
     for (const w of windows) {
@@ -147,6 +149,9 @@ self.addEventListener("notificationclick", (event) => {
         return;
       }
     }
-    await self.clients.openWindow(url);
+    // The page the worker opened is not always put in front (the installed app on Android 15 stays
+    // behind the launcher when a notification button opens it), so ask for the front explicitly.
+    const opened = await self.clients.openWindow(url);
+    if (opened && "focus" in opened && !opened.focused) await opened.focus().catch(() => {});
   })());
 });

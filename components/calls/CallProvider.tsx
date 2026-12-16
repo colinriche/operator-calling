@@ -355,9 +355,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
     // The notification's Answer or Decline while this tab already rings for that call.
     const onAnswer = (e: MessageEvent) => {
-      const m = e.data as { source?: string; answer?: string; decline?: string } | null;
+      const m = e.data as { source?: string; answer?: string; decline?: string; open?: string | null } | null;
       const c = current.current;
-      if (m?.source !== "operator-calls" || !(c instanceof IncomingCall) || c.view().state.phase !== "ringing") return;
+      if (m?.source !== "operator-calls") return;
+      if (!(c instanceof IncomingCall) || c.view().state.phase !== "ringing") {
+        // Not ringing for it here (this page was reloaded or asleep when the ring came): answer from the link.
+        if (m.answer && m.open && opened.current !== m.answer && !current.current) {
+          try {
+            const link = openedRingFrom(new URL(m.open, window.location.origin).searchParams);
+            if (link && link.callId === m.answer) void openFromNotification(link);
+          } catch {
+            // a link that does not parse: nothing to answer from
+          }
+        }
+        return;
+      }
       if (m.answer && c.callId === m.answer) {
         log?.(`incoming ${m.answer.slice(0, 8)}: answered from the notification`);
         void acceptWithToasts(c);
