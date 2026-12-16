@@ -105,10 +105,15 @@ async function handle(data) {
     tag,
     renotify: true,
     requireInteraction: true,
-    actions: [
-      { action: "answer", title: "Answer" },
-      { action: "decline", title: "Decline" },
-    ],
+    // Chrome on Android gives every action button of one notification the same Android PendingIntent
+    // record, so a tap on Answer fires whichever action was set last (Decline). One button there, and
+    // the notification itself still opens the ring for a Decline.
+    actions: /Android/i.test(self.navigator.userAgent)
+      ? [{ action: "answer", title: "Answer" }]
+      : [
+          { action: "answer", title: "Answer" },
+          { action: "decline", title: "Decline" },
+        ],
     data: { notificationId: data.notificationId || "", roomId: data.webrtcRoomId || "", url, answerUrl: "/dashboard/calls?" + q.toString(), declineUrl, shownAt: Date.now() },
   });
 }
